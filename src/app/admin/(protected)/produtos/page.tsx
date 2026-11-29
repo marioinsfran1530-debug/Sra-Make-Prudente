@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
+import { PRODUCT_LIST_COOKIE, resolveProductListState } from "@/lib/product-list-state";
 import { ProductsTable } from "@/components/admin/ProductsTable";
 
 export default async function AdminProdutosPage({
@@ -7,6 +9,8 @@ export default async function AdminProdutosPage({
   searchParams?: Promise<{ status?: string }>;
 }) {
   const params = searchParams ? await searchParams : undefined;
+  const cookieStore = await cookies();
+  const initialState = resolveProductListState(cookieStore.get(PRODUCT_LIST_COOKIE)?.value, params?.status);
   const products = await prisma.product.findMany({
     include: {
       category: true,
@@ -50,7 +54,7 @@ export default async function AdminProdutosPage({
           Cadastre produtos e mantenha preços, estoque e disponibilidade atualizados.
         </p>
       </div>
-      <ProductsTable products={rows} initialStatus={params?.status ?? ""} />
+      <ProductsTable key={params?.status ?? ""} products={rows} initialState={initialState} />
     </div>
   );
 }

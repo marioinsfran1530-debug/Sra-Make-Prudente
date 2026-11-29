@@ -7,6 +7,12 @@ import { Grid2X2, ImageIcon, List } from "lucide-react";
 import { money } from "@/lib/money";
 import { computeStockStatus, STOCK_LABEL } from "@/lib/stock";
 import { AdminNotice, ConfirmDialog } from "@/components/admin/AdminUx";
+import {
+  DEFAULT_PRODUCT_LIST_STATE,
+  PRODUCT_LIST_COOKIE,
+  serializeProductListState,
+  type ProductListState,
+} from "@/lib/product-list-state";
 
 type Row = {
   id: string;
@@ -29,15 +35,6 @@ type ViewMode = "list" | "grid";
 type VitrineField = "featured" | "isNew" | "bestSeller";
 type Notice = { tone: "success" | "error"; message: string } | null;
 
-const ALLOWED_INITIAL_STATUS = new Set([
-  "",
-  "active",
-  "inactive",
-  "DISPONIVEL",
-  "ULTIMAS",
-  "INDISPONIVEL",
-]);
-
 function normalizeSearchText(value: string | null | undefined) {
   return (value ?? "")
     .normalize("NFD")
@@ -50,32 +47,25 @@ function normalizeSearchText(value: string | null | undefined) {
 
 export function ProductsTable({
   products,
-  initialStatus = "",
+  initialState = DEFAULT_PRODUCT_LIST_STATE,
 }: {
   products: Row[];
-  initialStatus?: string;
+  initialState?: ProductListState;
 }) {
   const router = useRouter();
-  const safeInitialStatus = ALLOWED_INITIAL_STATUS.has(initialStatus) ? initialStatus : "";
-  const [query, setQuery] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [status, setStatus] = useState(safeInitialStatus);
-  const [tag, setTag] = useState("");
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
-  const [perPage, setPerPage] = useState(10);
-  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState(initialState.query);
+  const [categoryId, setCategoryId] = useState(initialState.categoryId);
+  const [status, setStatus] = useState(initialState.status);
+  const [tag, setTag] = useState(initialState.tag);
+  const [viewMode, setViewMode] = useState<ViewMode>(initialState.viewMode);
+  const [perPage, setPerPage] = useState(initialState.perPage);
+  const [page, setPage] = useState(initialState.page);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Row | null>(null);
   const [openVitrineId, setOpenVitrineId] = useState<string | null>(null);
   const [togglingVitrine, setTogglingVitrine] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
-
-  useEffect(() => {
-    const next = ALLOWED_INITIAL_STATUS.has(initialStatus) ? initialStatus : "";
-    setStatus(next);
-    setPage(1);
-  }, [initialStatus]);
 
   const categories = useMemo(() => {
     const map = new Map<string, string>();
@@ -119,6 +109,17 @@ export function ProductsTable({
     (safePage - 1) * perPage,
     safePage * perPage
   );
+
+  // Guarda busca, filtros, visualização e página, para a lista voltar igual depois de
+  // abrir um produto. Cookie de sessão do navegador, lido pelo servidor na próxima visita.
+  useEffect(() => {
+    try {
+      const value = serializeProductListState({ query, categoryId, status, tag, viewMode, perPage, page: safePage });
+      document.cookie = `${PRODUCT_LIST_COOKIE}=${encodeURIComponent(value)}; path=/admin; max-age=28800; samesite=lax`;
+    } catch {
+      // sem cookie a lista só não é lembrada
+    }
+  }, [query, categoryId, status, tag, viewMode, perPage, safePage]);
 
   function resetPage() {
     setPage(1);

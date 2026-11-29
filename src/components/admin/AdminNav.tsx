@@ -26,6 +26,7 @@ const primaryItems: Item[] = [
 const productItems: Item[] = [
   { href: "/admin/produtos", label: "Produtos", exact: true },
   { href: "/admin/produtos/novo", label: "Novo produto" },
+  { href: "/admin/produtos/promocoes", label: "Promoções" },
   { href: "/admin/produtos/custos", label: "Custos e margem" },
   { href: "/admin/produtos/compras", label: "Compras (o que repor)" },
   { href: "/admin/produtos/entradas", label: "Entradas de estoque" },
