@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Grid3x3, ShoppingCart, Store } from "lucide-react";
 import { useCart } from "@/components/CartProvider";
+import { optimizedImageSrc, optimizedImageSrcSet } from "@/lib/image-url";
 import { StoreAccountButton } from "@/components/StoreAccountButton";
 
 export function DesktopStoreNav({
@@ -31,7 +32,7 @@ export function DesktopStoreNav({
         <Link href="/" className="flex min-w-0 items-center gap-3 mr-auto">
           <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-rosa/15 bg-creme flex items-center justify-center font-serif font-bold text-rosa-profundo">
             {logoUrl ? (
-              <img src={logoUrl} alt={`Logo ${storeName}`} className="h-full w-full object-contain bg-white" />
+              <img src={optimizedImageSrc(logoUrl, 128)} srcSet={optimizedImageSrcSet(logoUrl, [96, 128, 256])} sizes="64px" alt={`Logo ${storeName}`} className="h-full w-full object-contain bg-white" />
             ) : (
               "SM"
             )}

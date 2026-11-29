@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ImageOff, Sparkles } from "lucide-react";
+import { optimizedImageSrc, optimizedImageSrcSet } from "@/lib/image-url";
 
 export function ProductImage({
   name,
@@ -9,6 +10,8 @@ export function ProductImage({
   className = "",
   loading = "eager",
   fit = "cover",
+  widths = [256, 384, 640],
+  sizes = "(min-width: 1024px) 25vw, 50vw",
 }: {
   name: string;
   imageUrl?: string | null;
@@ -16,6 +19,9 @@ export function ProductImage({
   loading?: "eager" | "lazy";
   // "contain" mostra a foto inteira (artes e fotos não quadradas); "cover" preenche o quadro.
   fit?: "cover" | "contain";
+  // Larguras (px) pedidas ao otimizador e o espaço que a foto ocupa na tela.
+  widths?: readonly number[];
+  sizes?: string;
 }) {
   const [failed, setFailed] = useState(false);
 
@@ -30,7 +36,9 @@ export function ProductImage({
     // eslint-disable-next-line @next/next/no-img-element
     return (
       <img
-        src={imageUrl}
+        src={optimizedImageSrc(imageUrl, widths[Math.min(1, widths.length - 1)])}
+        srcSet={optimizedImageSrcSet(imageUrl, widths)}
+        sizes={optimizedImageSrcSet(imageUrl, widths) ? sizes : undefined}
         alt={name}
         loading={loading}
         decoding="async"

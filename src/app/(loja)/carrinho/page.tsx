@@ -245,6 +245,8 @@ export default function CarrinhoPage() {
                 <ProductImage
                   name={item.name}
                   imageUrl={item.imageUrl}
+                  widths={[96, 128, 256]}
+                  sizes="80px"
                   className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl flex-shrink-0"
                 />
 
