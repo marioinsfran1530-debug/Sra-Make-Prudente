@@ -467,7 +467,9 @@ export function PromotionsManager({ products }: { products: PromoProduct[] }) {
         confirmLabel="Encerrar"
         danger
         busy={saving}
-        onConfirm={() => confirmEnd && endPromotions(confirmEnd)}
+        onConfirm={async () => {
+          if (confirmEnd) await endPromotions(confirmEnd);
+        }}
         onCancel={() => setConfirmEnd(null)}
       />
     </div>
