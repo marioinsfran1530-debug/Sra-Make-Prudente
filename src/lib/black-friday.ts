@@ -4,6 +4,11 @@
 
 export const BLACK_FRIDAY_PATH = "/ofertas-black";
 
+// Chave geral da campanha: com `false` a faixa do topo some e a página Ofertas Black
+// redireciona para a home, mesmo antes do prazo. Para a próxima Black, volte para `true`
+// e ajuste as datas abaixo.
+export const BLACK_FRIDAY_ENABLED = false;
+
 // Domingo 29/11/2026, 23h59 no horário de Brasília (UTC-3).
 export const BLACK_FRIDAY_ENDS_AT = "2026-11-29T23:59:59-03:00";
 export const BLACK_FRIDAY_ENDS_LABEL = "domingo (29/11), às 23h59";

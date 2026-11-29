@@ -6,7 +6,7 @@ import { MetaPixel } from "@/components/MetaPixel";
 import { StoreFooter } from "@/components/StoreFooter";
 import { StoreScrollReveal } from "@/components/StoreScrollReveal";
 import { TrackingInit } from "@/components/TrackingInit";
-import { BLACK_FRIDAY_ENDS_AT, isBlackFridayActive } from "@/lib/black-friday";
+import { BLACK_FRIDAY_ENABLED, BLACK_FRIDAY_ENDS_AT, isBlackFridayActive } from "@/lib/black-friday";
 import { getStoreSettings } from "@/lib/data";
 import { resolveStoreLocation } from "@/lib/store-location";
 
@@ -119,7 +119,7 @@ export default async function LojaLayout({
       />
 
       <div className="min-h-screen bg-creme">
-        {isBlackFridayActive() && (
+        {BLACK_FRIDAY_ENABLED && isBlackFridayActive() && (
           <BlackFridayBanner endsAt={BLACK_FRIDAY_ENDS_AT} />
         )}
         <div className="mx-auto min-h-screen w-full max-w-7xl bg-creme relative">

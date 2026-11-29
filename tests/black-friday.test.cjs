@@ -93,3 +93,8 @@ test("sem produtos em oferta ou combo, as duas listas ficam vazias", () => {
   assert.deepEqual(combos, []);
   assert.deepEqual(offers, []);
 });
+
+test("a campanha está desligada pela chave geral", () => {
+  const { BLACK_FRIDAY_ENABLED } = require("../.tmp-tests/black-friday.js");
+  assert.equal(BLACK_FRIDAY_ENABLED, false);
+});

@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import Image from "next/image";
+import { redirect } from "next/navigation";
 import { MessageCircle, Search, Truck } from "lucide-react";
 import { BlackFridayCountdown } from "@/components/BlackFridayCountdown";
 import { ProductCard } from "@/components/ProductCard";
 import { WhatsAppLink } from "@/components/TrackedLink";
 import {
+  BLACK_FRIDAY_ENABLED,
   BLACK_FRIDAY_ENDS_AT,
   BLACK_FRIDAY_ENDS_LABEL,
   BLACK_FRIDAY_PATH,
@@ -80,6 +82,9 @@ function OfferGrid({ products }: { products: PublicProduct[] }) {
 }
 
 export default async function BlackFridayPage() {
+  // Campanha desligada em src/lib/black-friday.ts: quem tem o link antigo cai na home.
+  if (!BLACK_FRIDAY_ENABLED) redirect("/");
+
   const [products, settings] = await Promise.all([
     getProducts(),
     getStoreSettings(),
