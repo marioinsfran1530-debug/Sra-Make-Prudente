@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -239,6 +240,7 @@ export async function PUT(
     indexNowPaths.sitemap,
   ]);
 
+  invalidateCatalog();
   return NextResponse.json({ product });
 }
 
@@ -310,5 +312,6 @@ export async function DELETE(
     indexNowPaths.sitemap,
   ]);
 
+  invalidateCatalog();
   return NextResponse.json({ ok: true });
 }

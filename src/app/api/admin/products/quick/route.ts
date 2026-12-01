@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { parseQuickProduct } from "@/lib/quick-product";
@@ -73,5 +74,6 @@ export async function POST(request: NextRequest) {
     },
   });
 
+  invalidateCatalog();
   return NextResponse.json({ product });
 }

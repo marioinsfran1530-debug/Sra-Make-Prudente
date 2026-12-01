@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import {
@@ -110,6 +111,7 @@ export async function PUT(request: NextRequest) {
       console.error("ERRO AO REMOVER ASSETS ANTIGOS DA VITRINE:", storageError);
     }
 
+    invalidateCatalog();
     return NextResponse.json({ settings });
   } catch (saveError) {
     if (newPaths.length) {

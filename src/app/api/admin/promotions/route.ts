@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
 import { parsePromotionItems, promoPriceError } from "@/lib/promotions";
@@ -42,5 +43,6 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: "Não foi possível salvar as promoções." }, { status: 500 });
   }
 
+  invalidateCatalog();
   return NextResponse.json({ updated: parsed.items.length });
 }

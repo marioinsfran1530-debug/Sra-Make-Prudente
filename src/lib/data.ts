@@ -4,6 +4,8 @@ import { productStockStatus, type StockStatus } from "@/lib/stock";
 import { productIdFromLegacySlug, productSlug } from "@/lib/product-url";
 import { searchProducts } from "@/lib/product-search";
 import { createSlugIndex } from "@/lib/slug-index";
+import { unstable_cache } from "next/cache";
+import { CATALOG_TAG } from "@/lib/catalog-revalidate";
 import { createTtlCache } from "@/lib/ttl-cache";
 import { filterCatalog } from "@/lib/catalog-filter";
 import { pickRelated } from "@/lib/related-products";
@@ -126,10 +128,18 @@ function queryActiveProducts(where: Record<string, unknown>) {
 // maior. O preço e o estoque são conferidos de novo na hora de fechar o pedido.
 const CATALOG_CACHE_MS = 5 * 60_000;
 
-const activeCatalogCache = createTtlCache(
+// Dois níveis: o cache compartilhado da Vercel (vale para todos os servidores, então o banco
+// é lido uma vez a cada 5 minutos no total, não uma vez por servidor) e uma cópia curta na
+// memória de cada servidor. As rotas do painel expiram o compartilhado na hora (ver
+// catalog-revalidate.ts). Datas e preços voltam como texto do cache; o catálogo só usa
+// preços (convertidos com Number) e a ordem já vem pronta do banco.
+const loadSharedCatalog = unstable_cache(
   () => queryActiveProducts({ active: true }),
-  CATALOG_CACHE_MS
+  ["active-catalog-v1"],
+  { revalidate: CATALOG_CACHE_MS / 1000, tags: [CATALOG_TAG] }
 );
+
+const activeCatalogCache = createTtlCache(() => loadSharedCatalog(), 30_000);
 
 // Índice dos endereços dos produtos (ver src/lib/slug-index.ts).
 const productSlugIndex = createSlugIndex({

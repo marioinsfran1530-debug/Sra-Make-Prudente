@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { markAiSuggestionUsed } from "@/lib/ai-metrics";
@@ -154,5 +155,6 @@ export async function POST(request: NextRequest) {
     ...product.categories.map(({ category }) => indexNowPaths.category(category.slug)),
   ]);
 
+  invalidateCatalog();
   return NextResponse.json({ product });
 }
