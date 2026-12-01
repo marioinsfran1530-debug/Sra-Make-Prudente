@@ -70,25 +70,29 @@ function mapProduct<
   };
 }
 
+// Categorias e dados da loja mudam raramente e são lidos em toda visita (menu, home,
+// rodapé). Cada leitura é tráfego de saída do banco, então ficam em cache por 5 minutos.
+const SHOP_DATA_CACHE_MS = 5 * 60_000;
+
+const categoriesCache = createTtlCache(
+  () =>
+    prisma.category.findMany({
+      where: { active: true },
+      orderBy: { order: "asc" },
+      include: {
+        subcategories: { orderBy: { name: "asc" } },
+      },
+    }),
+  SHOP_DATA_CACHE_MS
+);
+
 export async function getCategories() {
-  return prisma.category.findMany({
-    where: { active: true },
-    orderBy: { order: "asc" },
-    include: {
-      subcategories: { orderBy: { name: "asc" } },
-    },
-  });
+  return [...(await categoriesCache.get())];
 }
 
 export const getCategoryBySlug = cache(async (slug: string) => {
-  return prisma.category.findFirst({
-    where: { slug, active: true },
-    include: {
-      subcategories: {
-        orderBy: { name: "asc" },
-      },
-    },
-  });
+  const categories = await categoriesCache.get();
+  return categories.find((category) => category.slug === slug) ?? null;
 });
 
 export type ProductFilters = {
@@ -242,9 +246,9 @@ export async function getRelatedProducts(product: PublicProduct) {
   }
 }
 
-export const getStoreSettings = cache(async () => {
-  return prisma.storeSettings.findFirst();
-});
+const storeSettingsCache = createTtlCache(() => prisma.storeSettings.findFirst(), SHOP_DATA_CACHE_MS);
+
+export const getStoreSettings = cache(async () => storeSettingsCache.get());
 
 export async function getBrands() {
   const catalog = await activeCatalogCache.get();
