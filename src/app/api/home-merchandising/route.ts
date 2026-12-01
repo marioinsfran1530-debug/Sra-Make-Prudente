@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { createTtlCache } from "@/lib/ttl-cache";
 import {
   getHomeBrandSettings,
   mergeBrandGroups,
@@ -8,7 +9,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+// Chamada a cada visita à home e igual para todo mundo: guarda o resultado por 5 minutos
+// (aqui e na CDN) para não consultar o banco, que cobra tráfego de saída, a cada visita.
+const CACHE_MS = 5 * 60_000;
+
+async function loadHomeMerchandising() {
   const [categoryRows, brandGroups, brandSettings] = await Promise.all([
     prisma.$queryRaw<Array<{ slug: string; order: number; showOnHome: boolean }>>`
       SELECT "slug", "order", "showOnHome"
@@ -29,11 +34,16 @@ export async function GET() {
   );
   const brandCounts = new Map(mergedBrands.map((brand) => [brand.name, brand.count]));
 
-  return NextResponse.json(
-    {
-      categories: categoryRows,
-      brands: orderBrandsForHome(brandCounts, brandSettings, 10),
-    },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+  return {
+    categories: categoryRows,
+    brands: orderBrandsForHome(brandCounts, brandSettings, 10),
+  };
+}
+
+const homeCache = createTtlCache(loadHomeMerchandising, CACHE_MS);
+
+export async function GET() {
+  return NextResponse.json(await homeCache.get(), {
+    headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" },
+  });
 }

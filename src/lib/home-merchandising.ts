@@ -236,11 +236,11 @@ async function loadHomePopularitySignals(days: number): Promise<HomePopularitySi
 
 const DEFAULT_POPULARITY_DAYS = 30;
 
-// A popularidade muda devagar: um minuto de atraso não aparece para o cliente e evita
-// refazer a conta a cada visita à home.
+// A popularidade muda devagar: dez minutos de atraso não aparecem para o cliente e evitam
+// refazer a conta (e o tráfego de saída do banco) a cada visita à home.
 const popularityCache = createTtlCache(
   () => loadHomePopularitySignals(DEFAULT_POPULARITY_DAYS),
-  60_000
+  10 * 60_000
 );
 
 export function getHomePopularitySignals(

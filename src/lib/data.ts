@@ -5,6 +5,7 @@ import { productIdFromLegacySlug, productSlug } from "@/lib/product-url";
 import { searchProducts } from "@/lib/product-search";
 import { createSlugIndex } from "@/lib/slug-index";
 import { createTtlCache } from "@/lib/ttl-cache";
+import { filterCatalog } from "@/lib/catalog-filter";
 import { pickRelated } from "@/lib/related-products";
 
 // Camada de leitura pública. Regra do plano (seção 3): o Prisma não passa
@@ -115,9 +116,11 @@ function queryActiveProducts(where: Record<string, unknown>) {
   });
 }
 
-// Quanto tempo (no máximo) uma alteração feita no painel leva para aparecer na home e
-// nas listas gerais. Páginas de categoria e de produto já funcionam assim (60 s).
-const CATALOG_CACHE_MS = 30_000;
+// Quanto tempo (no máximo) uma alteração feita no painel leva para aparecer na home, nas
+// categorias e nas listas. Cada releitura do catálogo (com fotos e descrições) conta como
+// tráfego de saída do Supabase, que no plano gratuito tem limite; por isso o prazo é
+// maior. O preço e o estoque são conferidos de novo na hora de fechar o pedido.
+const CATALOG_CACHE_MS = 5 * 60_000;
 
 const activeCatalogCache = createTtlCache(
   () => queryActiveProducts({ active: true }),
@@ -126,67 +129,22 @@ const activeCatalogCache = createTtlCache(
 
 // Índice dos endereços dos produtos (ver src/lib/slug-index.ts).
 const productSlugIndex = createSlugIndex({
-  load: () =>
-    prisma.product.findMany({
-      where: { active: true },
-      select: { id: true, name: true, brand: true },
-    }),
+  // Sai do catálogo em cache (uma leitura só para tudo).
+  load: async () =>
+    (await activeCatalogCache.get()).map((product) => ({
+      id: product.id,
+      name: product.name,
+      brand: product.brand,
+    })),
   slugOf: productSlug,
   ttlMs: 5 * 60_000,
   missRefreshMs: 30_000,
 });
 
 async function loadProducts(filters: ProductFilters, allowApproximate: boolean) {
-  const where: Record<string, unknown> = { active: true };
-
-  if (filters.categoryId) {
-    // Em páginas de categoria já resolvidas, filtrar pelo ID evita qualquer
-    // ambiguidade de slug e nunca cai em uma listagem geral por acidente.
-    // Mantém também as categorias secundárias escolhidas no cadastro.
-    where.OR = [
-      { categoryId: filters.categoryId },
-      {
-        categories: {
-          some: {
-            categoryId: filters.categoryId,
-          },
-        },
-      },
-    ];
-  } else if (filters.categorySlug) {
-    // API/buscas que recebem apenas slug continuam filtrando estritamente
-    // pela categoria principal ou por uma categoria secundária vinculada.
-    where.OR = [
-      { category: { slug: filters.categorySlug } },
-      {
-        categories: {
-          some: {
-            category: { slug: filters.categorySlug },
-          },
-        },
-      },
-    ];
-  }
-  if (filters.subcategorySlug) {
-    where.subcategory = { slug: filters.subcategorySlug };
-  }
-  if (filters.brand) {
-    where.brand = filters.brand;
-  }
-  if (filters.featured) where.featured = true;
-  if (filters.isNew) where.isNew = true;
-  if (filters.bestSeller) where.bestSeller = true;
-  if (filters.maxPrice) {
-    where.price = { lte: filters.maxPrice };
-  }
-
-  // Sem filtro de banco (home, busca, lista geral) o catálogo inteiro é igual para
-  // todo mundo: reaproveita a leitura por alguns segundos em vez de reler tudo a cada
-  // visita. A busca por texto continua sendo feita aqui, em memória, como antes.
-  const hasDatabaseFilter = Object.keys(where).length > 1;
-  const products = hasDatabaseFilter
-    ? await queryActiveProducts(where)
-    : [...(await activeCatalogCache.get())];
+  // Tudo sai do catálogo em cache; os filtros são aplicados em memória.
+  const catalog = await activeCatalogCache.get();
+  const products = filterCatalog(catalog, filters);
 
   if (!filters.search) return { products, approximate: false };
 
@@ -208,6 +166,14 @@ export async function searchPublicProducts(filters: ProductFilters = {}) {
 }
 
 export const getProductById = cache(async (id: string) => {
+  // Produto que já está no catálogo em cache não precisa de nova ida ao banco.
+  try {
+    const cached = (await activeCatalogCache.get()).find((item) => item.id === id);
+    if (cached) return mapProduct(cached);
+  } catch {
+    // sem cache, segue para o banco
+  }
+
   const product = await prisma.product.findFirst({
     where: { id, active: true },
     include: PRODUCT_INCLUDE,
@@ -281,12 +247,6 @@ export const getStoreSettings = cache(async () => {
 });
 
 export async function getBrands() {
-  const rows = await prisma.product.findMany({
-    where: { active: true },
-    select: { brand: true },
-    distinct: ["brand"],
-    orderBy: { brand: "asc" },
-  });
-
-  return rows.map((r) => r.brand);
+  const catalog = await activeCatalogCache.get();
+  return Array.from(new Set(catalog.map((product) => product.brand))).sort((a, b) => a.localeCompare(b));
 }
