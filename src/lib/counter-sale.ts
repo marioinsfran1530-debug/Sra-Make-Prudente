@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { tagStockChanges } from "@/lib/stock-ledger";
 import { findPaymentRule, normalizePaymentSettings } from "@/lib/payment-settings";
 import { stockWasDecremented } from "@/lib/order-rules";
@@ -63,7 +64,7 @@ function expectedSettlementDate(days: number) {
   return date;
 }
 
-export async function createCounterSale(input: CreateCounterSaleInput) {
+async function createCounterSaleInner(input: CreateCounterSaleInput) {
   if (input.items.length === 0) throw new CounterSaleError("Adicione pelo menos um produto.");
   if (input.items.length > 100) throw new CounterSaleError("A venda possui itens demais.");
 
@@ -445,4 +446,11 @@ export async function createCounterSale(input: CreateCounterSaleInput) {
 
     return order;
   });
+}
+
+// Depois de gravar, o catálogo em cache expira para mostrar o estoque novo.
+export async function createCounterSale(...args: Parameters<typeof createCounterSaleInner>): ReturnType<typeof createCounterSaleInner> {
+  const result = await createCounterSaleInner(...args);
+  invalidateCatalog();
+  return result;
 }

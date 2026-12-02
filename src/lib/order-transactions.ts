@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { tagStockChanges } from "@/lib/stock-ledger";
 import { stockWasDecremented } from "@/lib/order-rules";
 import type { OrderCancelReasonCode, RefundStatus } from "@/lib/order-cancellation";
@@ -17,7 +18,7 @@ type CancelOrderAudit = {
 // Confirmação transacional (plano seção 7): verifica e desconta estoque de
 // cada item numa única transação, com lock de linha (`FOR UPDATE`), para
 // nunca vender duas vezes a última unidade em pedidos concorrentes.
-export async function confirmOrder(orderId: string) {
+async function confirmOrderInner(orderId: string) {
   return prisma.$transaction(async (tx) => {
     await tagStockChanges(tx, "PEDIDO_CONFIRMADO");
     const order = await tx.order.findUnique({
@@ -83,7 +84,7 @@ export async function confirmOrder(orderId: string) {
 
 // Cancelamento: se o estoque já tinha sido descontado (inclusive venda
 // FINALIZADA), devolve a quantidade e grava a auditoria na mesma transação.
-export async function cancelOrder(orderId: string, audit?: CancelOrderAudit) {
+async function cancelOrderInner(orderId: string, audit?: CancelOrderAudit) {
   return prisma.$transaction(async (tx) => {
     await tagStockChanges(tx, "PEDIDO_CANCELADO");
     const order = await tx.order.findUnique({
@@ -126,4 +127,18 @@ export async function cancelOrder(orderId: string, audit?: CancelOrderAudit) {
       },
     });
   });
+}
+
+// Depois de gravar, o catálogo em cache expira para mostrar o estoque novo.
+export async function confirmOrder(...args: Parameters<typeof confirmOrderInner>): ReturnType<typeof confirmOrderInner> {
+  const result = await confirmOrderInner(...args);
+  invalidateCatalog();
+  return result;
+}
+
+// Depois de gravar, o catálogo em cache expira para mostrar o estoque novo.
+export async function cancelOrder(...args: Parameters<typeof cancelOrderInner>): ReturnType<typeof cancelOrderInner> {
+  const result = await cancelOrderInner(...args);
+  invalidateCatalog();
+  return result;
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 
@@ -64,6 +65,7 @@ export async function PUT(
       data: { name, slug },
     });
 
+    invalidateCatalog();
     return NextResponse.json({ subcategory });
   } catch (error) {
     console.error("ERRO AO EDITAR SUBCATEGORIA:", error);

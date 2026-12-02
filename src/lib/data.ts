@@ -19,9 +19,13 @@ export type PublicProduct = Awaited<ReturnType<typeof mapProduct>>;
 const PRODUCT_INCLUDE = {
   category: true,
   subcategory: true,
-  categories: { include: { category: true } },
-  images: { orderBy: { order: "asc" as const } },
-  variants: { where: { active: true }, orderBy: { createdAt: "asc" as const } },
+  categories: { select: { categoryId: true, category: { select: { id: true, name: true, slug: true } } } },
+  images: { select: { id: true, url: true, alt: true }, orderBy: { order: "asc" as const } },
+  variants: {
+    where: { active: true },
+    select: { id: true, name: true, sku: true, stockQty: true, active: true, price: true, promoPrice: true },
+    orderBy: { createdAt: "asc" as const },
+  },
 };
 
 function mapProduct<
@@ -127,6 +131,9 @@ function queryActiveProducts(where: Record<string, unknown>) {
 // tráfego de saída do Supabase, que no plano gratuito tem limite; por isso o prazo é
 // maior. O preço e o estoque são conferidos de novo na hora de fechar o pedido.
 const CATALOG_CACHE_MS = 5 * 60_000;
+// Cache compartilhado: só recarrega a cada 30 min (ou na hora, quando algo é salvo no painel
+// ou o estoque muda por venda/entrada). O prazo é só uma rede de segurança.
+const SHARED_CATALOG_REVALIDATE_S = 30 * 60;
 
 // Dois níveis: o cache compartilhado da Vercel (vale para todos os servidores, então o banco
 // é lido uma vez a cada 5 minutos no total, não uma vez por servidor) e uma cópia curta na
@@ -136,7 +143,7 @@ const CATALOG_CACHE_MS = 5 * 60_000;
 const loadSharedCatalog = unstable_cache(
   () => queryActiveProducts({ active: true }),
   ["active-catalog-v1"],
-  { revalidate: CATALOG_CACHE_MS / 1000, tags: [CATALOG_TAG] }
+  { revalidate: SHARED_CATALOG_REVALIDATE_S, tags: [CATALOG_TAG] }
 );
 
 const activeCatalogCache = createTtlCache(() => loadSharedCatalog(), 30_000);

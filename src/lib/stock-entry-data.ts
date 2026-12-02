@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { tagStockChanges } from "@/lib/stock-ledger";
 import {
   allocateFreight,
@@ -40,7 +41,7 @@ async function advisoryLock(tx: Pick<typeof prisma, "$queryRaw">, key: string) {
 
 // ---------- Criar entrada ----------
 
-export async function createStockEntry(input: NormalizedEntry, createdById: string) {
+async function createStockEntryInner(input: NormalizedEntry, createdById: string) {
   // Ordem fixa para travar sempre na mesma sequência (evita deadlock).
   const lines = [...input.lines].sort((a, b) =>
     `${a.productId}:${a.variantId ?? ""}`.localeCompare(`${b.productId}:${b.variantId ?? ""}`)
@@ -171,7 +172,7 @@ type ItemRow = {
   priceAfter: number | null;
 };
 
-export async function reverseStockEntry(entryId: string, reversedById: string, note: string) {
+async function reverseStockEntryInner(entryId: string, reversedById: string, note: string) {
   return prisma.$transaction(async (tx) => {
     await tagStockChanges(tx, "ESTORNO_ENTRADA", reversedById);
     await advisoryLock(tx, `stock-entry-reverse:${entryId}`);
@@ -342,4 +343,18 @@ export async function listStockEntries(limit = 60): Promise<StockEntryListItem[]
         priceAfter: item.priceAfter === null ? null : Number(item.priceAfter),
       })),
   }));
+}
+
+// Depois de gravar, o catálogo em cache expira para mostrar o estoque novo.
+export async function createStockEntry(...args: Parameters<typeof createStockEntryInner>): ReturnType<typeof createStockEntryInner> {
+  const result = await createStockEntryInner(...args);
+  invalidateCatalog();
+  return result;
+}
+
+// Depois de gravar, o catálogo em cache expira para mostrar o estoque novo.
+export async function reverseStockEntry(...args: Parameters<typeof reverseStockEntryInner>): ReturnType<typeof reverseStockEntryInner> {
+  const result = await reverseStockEntryInner(...args);
+  invalidateCatalog();
+  return result;
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { indexNowPaths, notifyIndexNow } from "@/lib/indexnow";
@@ -41,6 +42,7 @@ export async function PUT(
       indexNowPaths.sitemap,
     ]);
 
+    invalidateCatalog();
     return NextResponse.json({ category });
   } catch (error) {
     console.error("ERRO AO EDITAR CATEGORIA:", error);

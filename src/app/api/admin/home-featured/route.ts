@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -80,6 +81,7 @@ export async function PUT(request: NextRequest) {
     revalidatePath("/");
     revalidatePath("/previa");
 
+    invalidateCatalog();
     return NextResponse.json({ ok: true, count: ids.length });
   } catch (error) {
     console.error("ERRO AO SALVAR DESTAQUES DA HOME:", error);

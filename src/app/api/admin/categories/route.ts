@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { indexNowPaths, notifyIndexNow } from "@/lib/indexnow";
@@ -46,5 +47,6 @@ export async function POST(request: NextRequest) {
     indexNowPaths.sitemap,
   ]);
 
+  invalidateCatalog();
   return NextResponse.json({ category });
 }

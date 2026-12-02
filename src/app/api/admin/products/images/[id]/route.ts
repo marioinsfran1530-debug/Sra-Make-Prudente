@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { invalidateCatalog } from "@/lib/catalog-revalidate";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
@@ -59,6 +60,7 @@ export async function PATCH(
       select: { id: true, url: true, storagePath: true, order: true },
     });
 
+    invalidateCatalog();
     return NextResponse.json({ images });
   } catch (error) {
     console.error("ERRO AO DEFINIR IMAGEM PRINCIPAL:", error);
@@ -107,6 +109,7 @@ export async function DELETE(
       select: { id: true, url: true, storagePath: true, order: true },
     });
 
+    invalidateCatalog();
     return NextResponse.json({ images });
   } catch (error) {
     console.error("ERRO AO EXCLUIR IMAGEM:", error);
