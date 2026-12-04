@@ -64,7 +64,7 @@ export function ProductGallery({
           name={name}
           imageUrl={currentImage}
           fit="contain"
-          widths={[640, 828, 1080]}
+          widths={[640]}
           sizes="(min-width: 1024px) 620px, 100vw"
           className="w-full aspect-square lg:h-[calc(100vh-150px)] lg:max-h-[620px]"
         />
@@ -112,7 +112,7 @@ export function ProductGallery({
               <ProductImage
                 name={`${name} - imagem ${imageIndex + 1}`}
                 imageUrl={image.url || null}
-                widths={[96, 128, 256]}
+                widths={[384]}
                 sizes="80px"
                 className="h-full w-full"
               />

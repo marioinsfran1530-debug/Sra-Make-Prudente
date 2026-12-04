@@ -10,7 +10,7 @@ export function ProductImage({
   className = "",
   loading = "eager",
   fit = "cover",
-  widths = [256, 384, 640],
+  widths = [384, 640],
   sizes = "(min-width: 1024px) 25vw, 50vw",
 }: {
   name: string;
@@ -23,27 +23,30 @@ export function ProductImage({
   widths?: readonly number[];
   sizes?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  // 0 = versão otimizada, 1 = foto original (se o otimizador falhar, por exemplo por limite
+  // de uso da Vercel), 2 = quadro sem foto.
+  const [stage, setStage] = useState<0 | 1 | 2>(0);
 
   useEffect(() => {
-    setFailed(false);
+    setStage(0);
   }, [imageUrl]);
 
-  if (imageUrl && !failed) {
+  if (imageUrl && stage < 2) {
+    const optimizedSet = stage === 0 ? optimizedImageSrcSet(imageUrl, widths) : undefined;
     // Mantemos <img> porque as fotos já chegam do storage público, mas
     // listagens podem adiar downloads fora da viewport para não competir
     // com o conteúdo principal da página.
     // eslint-disable-next-line @next/next/no-img-element
     return (
       <img
-        src={optimizedImageSrc(imageUrl, widths[Math.min(1, widths.length - 1)])}
-        srcSet={optimizedImageSrcSet(imageUrl, widths)}
-        sizes={optimizedImageSrcSet(imageUrl, widths) ? sizes : undefined}
+        src={stage === 0 ? optimizedImageSrc(imageUrl, widths[widths.length - 1]) : imageUrl}
+        srcSet={optimizedSet}
+        sizes={optimizedSet ? sizes : undefined}
         alt={name}
         loading={loading}
         decoding="async"
         fetchPriority={loading === "lazy" ? "low" : "auto"}
-        onError={() => setFailed(true)}
+        onError={() => setStage((current) => (current === 0 && optimizedImageSrcSet(imageUrl, widths) ? 1 : 2))}
         className={`${fit === "contain" ? "object-contain" : "object-cover"} bg-white ${className}`}
       />
     );
