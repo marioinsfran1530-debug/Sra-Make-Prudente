@@ -214,7 +214,12 @@ export function CounterSaleForm({
   const [customerName, setCustomerName] = useState(initialSale?.customerName ?? "");
   const [customerPhone, setCustomerPhone] = useState(initialSale?.customerPhone ?? "");
   const [notes, setNotes] = useState(initialSale?.notes ?? "");
-  const [salesChannel, setSalesChannel] = useState<CounterSaleChannel>(DEFAULT_COUNTER_SALE_CHANNEL);
+  // Venda nova começa SEM canal marcado: um padrão (antes "WhatsApp") entortava o relatório de canais.
+  // O último canal escolhido neste aparelho é lembrado (efeito abaixo); sem isso, é preciso escolher.
+  // Ao converter um pedido já existente o seletor não aparece, então mantém o padrão de antes.
+  const [salesChannel, setSalesChannel] = useState<CounterSaleChannel | "">(
+    initialSale ? DEFAULT_COUNTER_SALE_CHANNEL : ""
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
@@ -546,6 +551,10 @@ export function CounterSaleForm({
       setError("Adicione produtos antes de finalizar.");
       return;
     }
+    if (!initialSale && !salesChannel) {
+      setError("Escolha de onde veio esta venda (WhatsApp, Instagram, Presencial…) antes de finalizar.");
+      return;
+    }
     if (miscValue > 99999.99) {
       setError("O valor de diversos é muito alto.");
       return;
@@ -800,8 +809,14 @@ export function CounterSaleForm({
         )}
 
         {!initialSale && (
-          <div className="mt-3 rounded-xl border border-rosa/10 p-3">
-            <p className="text-xs font-bold text-texto">De onde veio esta venda?</p>
+          <div
+            className={`mt-3 rounded-xl border p-3 ${
+              !salesChannel && error ? "border-red-300 bg-red-50/40" : "border-rosa/10"
+            }`}
+          >
+            <p className="text-xs font-bold text-texto">
+              De onde veio esta venda? {!salesChannel && <span className="text-red-600">(escolha uma)</span>}
+            </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {COUNTER_SALE_CHANNELS.map((item) => {
                 const active = item.value === salesChannel;

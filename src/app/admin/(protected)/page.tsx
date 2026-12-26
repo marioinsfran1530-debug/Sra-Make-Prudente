@@ -1,21 +1,32 @@
-import type { ReactNode } from "react";
 import Link from "next/link";
-import {
-  AlertTriangle,
-  BarChart3,
-  CheckCircle2,
-  Package,
-  ShoppingBag,
-  ShoppingCart,
-  TrendingDown,
-  TrendingUp,
-  Trophy,
-} from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/admin-auth";
 import { computeStockStatus } from "@/lib/stock";
 import { salesChannelLabel } from "@/lib/sales-channel";
 import { money } from "@/lib/money";
+import {
+  buildActionItems,
+  comparisonRange,
+  isTechnicalOrigin,
+  rankByDemand,
+  trafficBySource,
+  trendPct,
+  viewedWithoutSale,
+  viewersByProduct,
+  type DashboardPeriod,
+} from "@/lib/dashboard-insights";
+import {
+  ActionsPanel,
+  FunnelPanel,
+  KpiCard,
+  MetricsGlossary,
+  OpportunitiesPanel,
+  SectionTitle,
+  StockPanel,
+  TrafficPanel,
+  pctText,
+  type KpiComparison,
+} from "@/components/admin/DashboardParts";
 
 const STATUS_LABEL: Record<string, string> = {
   NOVO: "Novo",
@@ -123,13 +134,13 @@ function getPeriodRange(period: Period): DateRange | null {
   return { gte: saoPauloMidnightUtc(year, month, 1), lt: tomorrowStart };
 }
 
-function getPreviousRange(range: DateRange | null) {
-  if (!range) return null;
-  const duration = range.lt.getTime() - range.gte.getTime();
-  return {
-    gte: new Date(range.gte.getTime() - duration),
-    lt: new Date(range.gte),
-  };
+// Relógio isolado em funções fora do componente (a regra react-hooks/purity não aceita Date.now() direto no render).
+function currentTime() {
+  return new Date();
+}
+
+function daysAgo(days: number) {
+  return new Date(currentTime().getTime() - days * 24 * 60 * 60 * 1000);
 }
 
 function formatDateInput(value?: string) {
@@ -143,33 +154,24 @@ function ordersHref(status: string, period: Period, custom: boolean) {
   return `/admin/pedidos?status=${encodeURIComponent(status)}&period=${period}`;
 }
 
-function pct(value: number) {
-  return `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
-}
-
-function trendPct(current: number, previous: number) {
-  if (previous <= 0) return null;
-  return ((current - previous) / previous) * 100;
-}
-
-function isTechnicalOrigin(origin: string | null) {
-  const normalized = origin?.trim().toLowerCase() ?? "";
-  return normalized.includes("vercel") || normalized.includes("preview");
-}
-
 function analysisProductsHref(period: Period, custom: boolean) {
   if (custom || period === "today" || period === "7d") return "/admin/analise/produtos";
   return `/admin/analise/produtos?period=${period}`;
 }
 
-type ProductPerformance = {
-  productId: string;
-  name: string;
-  brand: string;
-  units: number;
-  revenue: number;
-  stockQty: number | null;
-};
+function comparisonOf(
+  label: string | null,
+  current: number,
+  previous: number | null,
+  format: (value: number) => string,
+  emptyText: string
+): KpiComparison | null {
+  if (label === null || previous === null) return null;
+  if (!(previous > 0)) return { label, previousText: emptyText, trend: null };
+  return { label, previousText: format(previous), trend: trendPct(current, previous) };
+}
+
+const OUT_OF_STOCK_LIST_SIZE = 8;
 
 export default async function AdminDashboardPage({
   searchParams,
@@ -188,28 +190,62 @@ export default async function AdminDashboardPage({
   const customRange = getCustomRange(params?.from, params?.to);
   const isCustom = Boolean(customRange);
   const range = customRange ?? getPeriodRange(period);
-  const previousRange = getPreviousRange(range);
+  const comparison = comparisonRange((isCustom ? "custom" : period) as DashboardPeriod, range, currentTime());
+  const previousRange = comparison?.range ?? null;
   const finalizedDateFilter = range ? { updatedAt: range } : {};
   const canceledDateFilter = range ? { updatedAt: range } : {};
   const pendingDateFilter = range ? { createdAt: range } : {};
   const analyticsDateFilter = range ? { createdAt: range } : {};
 
+  const sixtyDaysAgo = daysAgo(60);
+
   const [
     activeProducts,
-    allProducts,
+    productsWithCost,
+    recoverableCheckouts,
+    reactivationCustomers,
+    lowStock,
+    outOfStockProducts,
+    allPendingCount,
     recentOrders,
     finalizedOrders,
     previousFinalized,
+    previousVisitEvents,
     pendingOrders,
     canceledOrders,
     funnelEvents,
   ] = await Promise.all([
     prisma.product.count({ where: { active: true } }),
-    prisma.product.findMany({
-      where: { active: true },
-      select: { id: true, stockQty: true },
+    prisma.product.count({ where: { active: true, costPrice: { not: null } } }),
+    // Mesmas regras da tela CRM → Oportunidades, só que contando em vez de listar.
+    prisma.crmLead.count({ where: { source: "catalogo_checkout", stage: "NOVO" } }),
+    prisma.customer.count({
+      where: {
+        orders: { some: { status: "FINALIZADO", createdAt: { lte: sixtyDaysAgo } } },
+        NOT: { orders: { some: { status: "FINALIZADO", createdAt: { gt: sixtyDaysAgo } } } },
+        followUps: { none: { status: "PENDENTE" } },
+      },
     }),
-    prisma.order.findMany({ orderBy: { createdAt: "desc" }, take: 5 }),
+    prisma.product.count({ where: { active: true, stockQty: { gt: 0, lte: 5 } } }),
+    prisma.product.findMany({
+      where: { active: true, stockQty: { lte: 0 } },
+      select: { id: true, name: true, stockQty: true },
+    }),
+    prisma.order.count({ where: { status: { in: [...PENDING_STATUSES] } } }),
+    prisma.order.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 5,
+      select: {
+        id: true,
+        number: true,
+        customerName: true,
+        status: true,
+        total: true,
+        channel: true,
+        origin: true,
+        createdAt: true,
+      },
+    }),
     prisma.order.findMany({
       where: { status: "FINALIZADO", ...finalizedDateFilter },
       select: {
@@ -230,10 +266,19 @@ export default async function AdminDashboardPage({
       },
     }),
     previousRange
-      ? prisma.order.aggregate({
+      ? prisma.order.findMany({
           where: { status: "FINALIZADO", updatedAt: previousRange },
-          _sum: { total: true },
-          _count: { id: true },
+          select: {
+            total: true,
+            items: { select: { qty: true, subtotal: true, unitCost: true } },
+          },
+        })
+      : Promise.resolve(null),
+    previousRange
+      ? prisma.analyticsEvent.findMany({
+          where: { createdAt: previousRange, event: { in: ["page_view", "order_created"] } },
+          distinct: ["event", "sessionId"],
+          select: { event: true, sessionId: true, origin: true },
         })
       : Promise.resolve(null),
     prisma.order.aggregate({
@@ -251,9 +296,11 @@ export default async function AdminDashboardPage({
         ...analyticsDateFilter,
         event: { in: [...FUNNEL_EVENTS] },
       },
+      distinct: ["event", "sessionId", "productId"],
       select: {
         event: true,
         sessionId: true,
+        productId: true,
         origin: true,
       },
     }),
@@ -266,18 +313,6 @@ export default async function AdminDashboardPage({
   const pendingCount = pendingOrders._count.id;
   const canceledCount = canceledOrders._count.id;
   const averageTicket = finalizedCount > 0 ? soldValue / finalizedCount : 0;
-
-  const previousSoldValue = previousFinalized ? Number(previousFinalized._sum.total ?? 0) : 0;
-  const previousCount = previousFinalized?._count.id ?? 0;
-  const revenueTrend = trendPct(soldValue, previousSoldValue);
-  const orderTrend = trendPct(finalizedCount, previousCount);
-
-  const lowStock = allProducts.filter(
-    (product) => computeStockStatus(product.stockQty) === "ULTIMAS"
-  ).length;
-  const outOfStock = allProducts.filter(
-    (product) => computeStockStatus(product.stockQty) === "INDISPONIVEL"
-  ).length;
 
   let totalUnits = 0;
   let revenueWithCost = 0;
@@ -325,9 +360,46 @@ export default async function AdminDashboardPage({
   }
 
   const basketSize = finalizedCount > 0 ? totalUnits / finalizedCount : 0;
-  const costCoverage = soldValue > 0 ? (revenueWithCost / soldValue) * 100 : 0;
+  const costCoverage = soldValue > 0 ? (revenueWithCost / soldValue) * 100 : null;
   const grossProfitKnown = revenueWithCost - knownCost;
   const grossMarginKnown = revenueWithCost > 0 ? (grossProfitKnown / revenueWithCost) * 100 : 0;
+
+  // Período de comparação (mesma janela justa em receita, pedidos, lucro e conversão).
+  let previousSold: number | null = null;
+  let previousProfit: number | null = null;
+  let previousTicket: number | null = null;
+  if (previousFinalized) {
+    const count: number = previousFinalized.length;
+    const sold: number = previousFinalized.reduce(
+      (sum: number, order: { total: unknown }) => sum + Number(order.total),
+      0
+    );
+    previousSold = sold;
+    previousTicket = count > 0 ? sold / count : 0;
+    let prevRevenueWithCost = 0;
+    let prevKnownCost = 0;
+    for (const order of previousFinalized) {
+      for (const item of order.items) {
+        if (item.unitCost !== null) {
+          prevRevenueWithCost += Number(item.subtotal);
+          prevKnownCost += Number(item.unitCost) * item.qty;
+        }
+      }
+    }
+    previousProfit = prevRevenueWithCost - prevKnownCost;
+  }
+
+  let previousConversion: number | null = null;
+  if (previousVisitEvents) {
+    const visitors = new Set<string>();
+    const orderSessions = new Set<string>();
+    for (const event of previousVisitEvents) {
+      if (isTechnicalOrigin(event.origin)) continue;
+      if (event.event === "page_view") visitors.add(event.sessionId);
+      if (event.event === "order_created") orderSessions.add(event.sessionId);
+    }
+    previousConversion = visitors.size > 0 ? (orderSessions.size / visitors.size) * 100 : 0;
+  }
 
   const rawTopProducts = Array.from(productMap.values())
     .sort((a, b) => b.units - a.units || b.revenue - a.revenue)
@@ -342,7 +414,7 @@ export default async function AdminDashboardPage({
     : [];
   const stockMap = new Map(currentTopStock.map((product) => [product.id, product.stockQty]));
 
-  const topProducts: ProductPerformance[] = rawTopProducts.map((item) => ({
+  const topProducts = rawTopProducts.map((item) => ({
     ...item,
     stockQty: stockMap.get(item.productId) ?? null,
   }));
@@ -356,34 +428,69 @@ export default async function AdminDashboardPage({
     .map(([channel, stats]) => ({ channel, ...stats }))
     .sort((a, b) => b.revenue - a.revenue);
 
-  const funnel = {
+  // Funil: visitantes únicos (sessões) por etapa; origens técnicas (preview/vercel) ficam de fora.
+  const cleanEvents = funnelEvents.filter((event) => !isTechnicalOrigin(event.origin));
+  const funnelSessions = {
     visitors: new Set<string>(),
     products: new Set<string>(),
     carts: new Set<string>(),
     checkouts: new Set<string>(),
     orders: new Set<string>(),
   };
-
-  for (const event of funnelEvents) {
-    if (isTechnicalOrigin(event.origin)) continue;
-    if (event.event === "page_view") funnel.visitors.add(event.sessionId);
-    if (event.event === "product_view") funnel.products.add(event.sessionId);
-    if (event.event === "add_to_cart") funnel.carts.add(event.sessionId);
-    if (event.event === "begin_checkout") funnel.checkouts.add(event.sessionId);
-    if (event.event === "order_created") funnel.orders.add(event.sessionId);
+  for (const event of cleanEvents) {
+    if (event.event === "page_view") funnelSessions.visitors.add(event.sessionId);
+    if (event.event === "product_view") funnelSessions.products.add(event.sessionId);
+    if (event.event === "add_to_cart") funnelSessions.carts.add(event.sessionId);
+    if (event.event === "begin_checkout") funnelSessions.checkouts.add(event.sessionId);
+    if (event.event === "order_created") funnelSessions.orders.add(event.sessionId);
   }
+  const funnel = {
+    visitors: funnelSessions.visitors.size,
+    products: funnelSessions.products.size,
+    carts: funnelSessions.carts.size,
+    checkouts: funnelSessions.checkouts.size,
+    orders: funnelSessions.orders.size,
+  };
+  const catalogConversion = funnel.visitors > 0 ? (funnel.orders / funnel.visitors) * 100 : 0;
 
-  const catalogConversion =
-    funnel.visitors.size > 0 ? (funnel.orders.size / funnel.visitors.size) * 100 : 0;
+  const traffic = trafficBySource(cleanEvents);
 
-  const criticalTopProducts = topProducts.filter(
-    (product) =>
-      product.stockQty !== null && computeStockStatus(product.stockQty) !== "DISPONIVEL"
-  );
+  // Demanda por produto (visitantes únicos que viram a página) para ordenar estoque e oportunidades.
+  const viewers = viewersByProduct(cleanEvents.filter((event) => event.event === "product_view"));
+  const outOfStockRanked = rankByDemand(outOfStockProducts, viewers);
+  const outOfStockWithViews = outOfStockRanked.filter((item) => item.viewers > 0).length;
+
+  const soldProductIds = new Set(productMap.keys());
+  const viewedNoSale = viewedWithoutSale(viewers, soldProductIds, 5);
+  const viewedNoSaleProducts = viewedNoSale.length
+    ? await prisma.product.findMany({
+        where: { id: { in: viewedNoSale.map((item) => item.productId) } },
+        select: { id: true, name: true, stockQty: true },
+      })
+    : [];
+  const viewedNoSaleById = new Map(viewedNoSaleProducts.map((product) => [product.id, product]));
+  const opportunities = viewedNoSale.flatMap((item) => {
+    const product = viewedNoSaleById.get(item.productId);
+    return product
+      ? [{ id: product.id, name: product.name, viewers: item.viewers, stockQty: product.stockQty }]
+      : [];
+  });
+
+  const actionItems = buildActionItems({
+    pendingOrders: allPendingCount,
+    recoverableCheckouts,
+    reactivationCustomers,
+    outOfStockActive: outOfStockProducts.length,
+    outOfStockWithViews,
+    funnel,
+    costCoverage,
+  });
 
   const customLabel = isCustom
     ? `${formatDateInput(params?.from)} até ${formatDateInput(params?.to)}`
     : null;
+  const compLabel = comparison?.label ?? null;
+  const periodWord = isCustom ? "período" : period === "today" ? "hoje" : "período";
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -392,19 +499,21 @@ export default async function AdminDashboardPage({
           <p className="mb-1 text-xs font-bold uppercase tracking-wider text-rosa-profundo">
             Visão geral
           </p>
-          <h1 className="font-serif text-2xl font-bold text-texto">Dashboard</h1>
+          <h1 className="font-serif text-2xl font-bold text-texto">O que precisa de você agora?</h1>
           <p className="mt-1 text-sm text-cinza">
-            O que vendeu, como o catálogo converteu e onde a loja precisa agir.
+            O que exige ação, se {periodWord} está bom ou ruim e onde a venda está escapando.
           </p>
         </div>
         <Link
-          href="/admin/pedidos"
+          href="/admin/vendas/nova"
           className="rounded-xl px-4 py-2.5 text-center text-xs font-bold text-white"
           style={{ backgroundColor: "#E4127B" }}
         >
-          Ver pedidos
+          + Nova venda
         </Link>
       </div>
+
+      <ActionsPanel items={actionItems} />
 
       <div className="mb-4">
         <p className="mb-2 text-[11px] font-bold text-texto">Período</p>
@@ -473,50 +582,47 @@ export default async function AdminDashboardPage({
         </details>
       </div>
 
-      <section
-        className="mb-4 overflow-hidden rounded-3xl border border-green-100 bg-gradient-to-br from-green-50 to-white"
-        style={{ boxShadow: "0 4px 20px rgba(35,20,42,0.06)" }}
-      >
-        <div className="p-5 sm:p-6">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-bold text-green-700">Vendas no período</p>
-              <p className="mt-1 text-3xl font-extrabold text-green-700 sm:text-4xl">
-                {money(soldValue)}
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-cinza">
-                <span>
-                  {finalizedCount} {finalizedCount === 1 ? "venda finalizada" : "vendas finalizadas"}
-                </span>
-                {revenueTrend !== null && <TrendBadge value={revenueTrend} label="receita" />}
-                {orderTrend !== null && <TrendBadge value={orderTrend} label="pedidos" subtle />}
-              </div>
-              {isCustom && customLabel && (
-                <p className="mt-2 text-[10px] font-bold text-green-700">{customLabel}</p>
-              )}
-            </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-green-100 text-green-700">
-              <CheckCircle2 size={22} />
-            </div>
-          </div>
-
-          <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <SummaryMetric label="Vendas" value={finalizedCount.toLocaleString("pt-BR")} />
-            <SummaryMetric label="Ticket médio" value={money(averageTicket)} />
-            <SummaryMetric label="Itens vendidos" value={totalUnits.toLocaleString("pt-BR")} />
-            <SummaryMetric
-              label="Itens por venda"
-              value={basketSize.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}
-            />
-          </div>
+      <section aria-labelledby="dash-kpis" className="mb-5">
+        <h2 id="dash-kpis" className="sr-only">
+          Números do período
+        </h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <KpiCard
+            label="Vendas"
+            value={money(soldValue)}
+            sub={`${finalizedCount} ${finalizedCount === 1 ? "venda finalizada" : "vendas finalizadas"} · ${totalUnits.toLocaleString("pt-BR")} ${totalUnits === 1 ? "item" : "itens"}`}
+            comparison={comparisonOf(compLabel, soldValue, previousSold, money, "sem vendas")}
+          />
+          <KpiCard
+            label="Lucro bruto conhecido"
+            value={revenueWithCost > 0 ? money(grossProfitKnown) : "—"}
+            sub={
+              costCoverage === null
+                ? "sem vendas no período"
+                : `margem ${pctText(grossMarginKnown)} · só itens com custo cadastrado (${pctText(costCoverage)} da receita; ${productsWithCost} de ${activeProducts} produtos ativos têm custo)`
+            }
+            comparison={comparisonOf(compLabel, grossProfitKnown, previousProfit, money, "sem lucro conhecido")}
+          />
+          <KpiCard
+            label="Conversão do catálogo"
+            value={pctText(catalogConversion)}
+            sub={`${funnel.orders} ${funnel.orders === 1 ? "pedido" : "pedidos"} em ${funnel.visitors.toLocaleString("pt-BR")} ${funnel.visitors === 1 ? "visitante" : "visitantes"}`}
+            comparison={comparisonOf(compLabel, catalogConversion, previousConversion, pctText, "sem conversão")}
+          />
+          <KpiCard
+            label="Ticket médio"
+            value={money(averageTicket)}
+            sub={`${basketSize.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} ${basketSize === 1 ? "item" : "itens"} por venda`}
+            comparison={comparisonOf(compLabel, averageTicket, previousTicket, money, "sem vendas")}
+          />
         </div>
 
-        <div className="grid grid-cols-2 border-t border-green-100 bg-white/70">
+        <div className="mt-3 grid grid-cols-2 overflow-hidden rounded-2xl bg-white" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
           <Link
             href={ordersHref("pending", period, isCustom)}
-            className="border-r border-green-100 px-5 py-3 transition hover:bg-amber-50"
+            className="border-r border-rosa/10 px-5 py-3 transition hover:bg-amber-50"
           >
-            <p className="text-[10px] font-bold uppercase tracking-wide text-cinza">Pendentes</p>
+            <p className="text-[10px] font-bold uppercase tracking-wide text-cinza">Pendentes no período</p>
             <p className={`mt-1 text-sm font-extrabold ${pendingCount > 0 ? "text-amber-700" : "text-texto"}`}>
               {pendingCount} · {money(pendingValue)}
             </p>
@@ -533,100 +639,34 @@ export default async function AdminDashboardPage({
         </div>
       </section>
 
+      <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <FunnelPanel funnel={funnel} conversion={catalogConversion} finalizedSales={finalizedCount} />
+        <TrafficPanel rows={traffic} />
+      </div>
+
       <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl bg-white p-5" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-rosa-profundo">Catálogo</p>
-              <h2 className="mt-0.5 text-base font-bold text-texto">Funil de conversão</h2>
-            </div>
-            <Link href="/admin/analise" className="text-[11px] font-bold text-rosa-profundo">
-              Ver análise →
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-5 gap-1.5 text-center">
-            <FunnelStep label="Visitantes" value={funnel.visitors.size} />
-            <FunnelStep label="Produtos" value={funnel.products.size} />
-            <FunnelStep label="Carrinho" value={funnel.carts.size} />
-            <FunnelStep label="Checkout" value={funnel.checkouts.size} />
-            <FunnelStep label="Pedidos" value={funnel.orders.size} />
-          </div>
-
-          <div className="mt-4 flex items-center justify-between rounded-xl bg-rosa/5 px-4 py-3">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wide text-cinza">Conversão do catálogo</p>
-              <p className="mt-1 text-xl font-extrabold text-rosa-profundo">{pct(catalogConversion)}</p>
-            </div>
-            <BarChart3 size={22} className="text-rosa-profundo" />
-          </div>
-        </section>
-
-        <section className="rounded-2xl bg-white p-5" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-          <div className="mb-4">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-rosa-profundo">Operação</p>
-            <h2 className="mt-0.5 text-base font-bold text-texto">Saúde do estoque</h2>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <StockMetric href="/admin/produtos?status=active" value={activeProducts} label="Ativos" icon={<Package size={17} />} />
-            <StockMetric
-              href="/admin/produtos?status=ULTIMAS"
-              value={lowStock}
-              label="Últimas"
-              icon={<AlertTriangle size={17} />}
-              tone={lowStock > 0 ? "warning" : "normal"}
-            />
-            <StockMetric
-              href="/admin/produtos?status=INDISPONIVEL"
-              value={outOfStock}
-              label="Sem estoque"
-              icon={<ShoppingBag size={17} />}
-              tone={outOfStock > 0 ? "danger" : "normal"}
-            />
-          </div>
-
-          {(criticalTopProducts.length > 0 || (soldValue > 0 && costCoverage < 80)) && (
-            <div className="mt-4 rounded-xl border border-amber-100 bg-amber-50 p-3">
-              <p className="text-xs font-bold text-amber-800">Atenção</p>
-              {criticalTopProducts.length > 0 && (
-                <p className="mt-1 text-[11px] leading-5 text-amber-800">
-                  {criticalTopProducts.length} dos produtos mais vendidos estão com estoque baixo ou zerado.
-                </p>
-              )}
-              {soldValue > 0 && costCoverage < 80 && (
-                <p className="mt-1 text-[11px] leading-5 text-amber-800">
-                  Custos conhecidos cobrem {pct(costCoverage)} da receita; margem ainda não deve ser tratada como total.
-                </p>
-              )}
-            </div>
-          )}
-
-          {soldValue > 0 && costCoverage >= 80 && (
-            <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-green-50 p-3">
-              <div>
-                <p className="text-[10px] text-cinza">Lucro bruto conhecido</p>
-                <p className="mt-1 text-sm font-extrabold text-green-700">{money(grossProfitKnown)}</p>
-              </div>
-              <div>
-                <p className="text-[10px] text-cinza">Margem conhecida</p>
-                <p className="mt-1 text-sm font-extrabold text-green-700">{pct(grossMarginKnown)}</p>
-              </div>
-            </div>
-          )}
-        </section>
+        <OpportunitiesPanel items={opportunities} />
+        <StockPanel
+          active={activeProducts}
+          low={lowStock}
+          out={outOfStockProducts.length}
+          outList={outOfStockRanked.slice(0, OUT_OF_STOCK_LIST_SIZE).map((item) => ({
+            id: item.id,
+            name: item.name,
+            viewers: item.viewers,
+          }))}
+        />
       </div>
 
       <div className="mb-5 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(300px,0.65fr)]">
         <section className="rounded-2xl bg-white" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-          <div className="flex items-center justify-between gap-3 border-b border-rosa/10 px-5 py-4">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-rosa-profundo">Ranking</p>
-              <h2 className="mt-0.5 text-base font-bold text-texto">Produtos mais vendidos</h2>
-            </div>
-            <Link href={analysisProductsHref(period, isCustom)} className="text-[11px] font-bold text-rosa-profundo">
-              Ver desempenho →
-            </Link>
+          <div className="border-b border-rosa/10 px-5 py-4">
+            <SectionTitle
+              eyebrow="Ranking"
+              title="Produtos mais vendidos"
+              href={analysisProductsHref(period, isCustom)}
+              hrefLabel="Ver desempenho"
+            />
           </div>
 
           {topProducts.length === 0 ? (
@@ -658,14 +698,16 @@ export default async function AdminDashboardPage({
               })}
             </div>
           )}
+          {finalizedCount > 0 && finalizedCount < 5 && (
+            <p className="border-t border-rosa/10 px-5 py-3 text-[11px] text-cinza">
+              Poucas vendas no período: para decidir reposição e divulgação, olhe 30 dias.
+            </p>
+          )}
         </section>
 
-        <div className="grid gap-4">
+        <div className="grid content-start gap-4">
           <section className="rounded-2xl bg-white p-5" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-            <div className="mb-3 flex items-center gap-2">
-              <Trophy size={17} className="text-rosa-profundo" />
-              <h2 className="text-sm font-bold text-texto">Marcas que mais venderam</h2>
-            </div>
+            <h2 className="mb-3 text-sm font-bold text-texto">Marcas que mais venderam</h2>
             {topBrands.length === 0 ? (
               <p className="text-xs text-cinza">Sem vendas no período.</p>
             ) : (
@@ -684,10 +726,7 @@ export default async function AdminDashboardPage({
           </section>
 
           <section className="rounded-2xl bg-white p-5" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-            <div className="mb-3 flex items-center gap-2">
-              <ShoppingCart size={17} className="text-rosa-profundo" />
-              <h2 className="text-sm font-bold text-texto">Vendas por canal</h2>
-            </div>
+            <h2 className="mb-3 text-sm font-bold text-texto">Vendas por canal</h2>
             {channels.length === 0 ? (
               <p className="text-xs text-cinza">Sem vendas no período.</p>
             ) : (
@@ -707,142 +746,53 @@ export default async function AdminDashboardPage({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.7fr)_minmax(280px,0.8fr)]">
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-texto">Pedidos recentes</h2>
-              <p className="text-xs text-cinza">Últimos pedidos da loja, independentemente do período acima</p>
-            </div>
-            <Link href="/admin/pedidos" className="text-xs font-bold text-rosa-profundo">Ver todos</Link>
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-texto">Pedidos recentes</h2>
+            <p className="text-xs text-cinza">Últimos pedidos da loja, independentemente do período acima</p>
           </div>
-          <div className="flex flex-col gap-2">
-            {recentOrders.length === 0 && (
-              <div className="rounded-2xl bg-white p-5"><p className="text-xs text-cinza">Nenhum pedido ainda.</p></div>
-            )}
-            {recentOrders.map((order) => (
-              <Link
-                key={order.id}
-                href={`/admin/pedidos/${order.id}`}
-                className="group flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 transition hover:-translate-y-0.5"
-                style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="truncate text-sm font-bold text-texto">#{order.number} — {order.customerName}</p>
-                    <StatusBadge status={order.status} />
-                  </div>
-                  <p className="mt-1 text-[10px] text-cinza">
-                    {new Date(order.createdAt).toLocaleString("pt-BR", {
-                      timeZone: "America/Sao_Paulo",
-                      day: "2-digit",
-                      month: "2-digit",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </p>
+          <Link href="/admin/pedidos" className="text-xs font-bold text-rosa-profundo">Ver todos</Link>
+        </div>
+        <div className="flex flex-col gap-2">
+          {recentOrders.length === 0 && (
+            <div className="rounded-2xl bg-white p-5"><p className="text-xs text-cinza">Nenhum pedido ainda.</p></div>
+          )}
+          {recentOrders.map((order) => (
+            <Link
+              key={order.id}
+              href={`/admin/pedidos/${order.id}`}
+              className="group flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 transition hover:-translate-y-0.5"
+              style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <p className="truncate text-sm font-bold text-texto">#{order.number} — {order.customerName}</p>
+                  <StatusBadge status={order.status} />
                 </div>
-                <div className="shrink-0 text-right">
-                  <p className="text-sm font-extrabold text-rosa-profundo">{money(Number(order.total))}</p>
-                  <p className="mt-0.5 text-[9px] text-cinza">{STATUS_LABEL[order.status] ?? order.status}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
+                <p className="mt-1 text-[10px] text-cinza">
+                  {new Date(order.createdAt).toLocaleString("pt-BR", {
+                    timeZone: "America/Sao_Paulo",
+                    day: "2-digit",
+                    month: "2-digit",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                  {" · "}
+                  {salesChannelLabel(order.channel, order.origin)}
+                </p>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-sm font-extrabold text-rosa-profundo">{money(Number(order.total))}</p>
+                <p className="mt-0.5 text-[9px] text-cinza">{STATUS_LABEL[order.status] ?? order.status}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
 
-        <aside>
-          <h2 className="mb-3 text-base font-bold text-texto">Acesso rápido</h2>
-          <div className="rounded-2xl bg-white p-4" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-            <div className="grid gap-2">
-              <QuickLink href="/admin/pedidos" title="Pedidos" description="Acompanhar e finalizar vendas" />
-              <QuickLink href="/admin/produtos" title="Produtos" description="Estoque, preços e destaques" />
-              <QuickLink href="/admin/analise" title="Análise" description="Funil, buscas e oportunidades" />
-              <QuickLink href="/admin/categorias" title="Categorias" description="Organizar o catálogo" />
-              <QuickLink href="/admin/loja" title="Loja" description="Endereço e informações públicas" />
-              {session.role === "ADMIN" && (
-                <QuickLink href="/admin/usuarios" title="Usuários" description="Acessos e permissões" />
-              )}
-            </div>
-          </div>
-        </aside>
-      </div>
+      <MetricsGlossary />
     </div>
-  );
-}
-
-function TrendBadge({ value, label, subtle = false }: { value: number; label: string; subtle?: boolean }) {
-  const positive = value >= 0;
-  const Icon = positive ? TrendingUp : TrendingDown;
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[9px] font-bold ${
-        subtle
-          ? "bg-white text-cinza"
-          : positive
-            ? "bg-green-100 text-green-700"
-            : "bg-red-50 text-red-700"
-      }`}
-    >
-      <Icon size={11} />
-      {positive ? "+" : ""}{value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% {label}
-    </span>
-  );
-}
-
-function SummaryMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-green-100 bg-white/80 px-3 py-3">
-      <p className="text-sm font-extrabold text-texto">{value}</p>
-      <p className="mt-0.5 text-[10px] text-cinza">{label}</p>
-    </div>
-  );
-}
-
-function FunnelStep({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-xl bg-creme/70 px-1.5 py-3">
-      <p className="text-sm font-extrabold text-texto">{value.toLocaleString("pt-BR")}</p>
-      <p className="mt-1 truncate text-[8px] font-bold uppercase tracking-wide text-cinza">{label}</p>
-    </div>
-  );
-}
-
-function StockMetric({
-  href,
-  value,
-  label,
-  icon,
-  tone = "normal",
-}: {
-  href: string;
-  value: number;
-  label: string;
-  icon: ReactNode;
-  tone?: "normal" | "warning" | "danger";
-}) {
-  const tones = {
-    normal: "bg-creme text-texto",
-    warning: "bg-amber-50 text-amber-700",
-    danger: "bg-red-50 text-red-700",
-  };
-  return (
-    <Link href={href} className={`rounded-xl p-3 transition hover:-translate-y-0.5 ${tones[tone]}`}>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-lg font-extrabold">{value.toLocaleString("pt-BR")}</p>
-        {icon}
-      </div>
-      <p className="mt-1 text-[10px] font-bold">{label}</p>
-    </Link>
-  );
-}
-
-function QuickLink({ href, title, description }: { href: string; title: string; description: string }) {
-  return (
-    <Link href={href} className="rounded-xl border border-rosa/10 p-3 transition hover:bg-rosa/5">
-      <p className="text-xs font-bold text-texto">{title}</p>
-      <p className="mt-0.5 text-[10px] text-cinza">{description}</p>
-    </Link>
   );
 }
 
