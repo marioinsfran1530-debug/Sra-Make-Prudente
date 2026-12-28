@@ -4,6 +4,7 @@ import { tagStockChanges } from "@/lib/stock-ledger";
 import { findPaymentRule, normalizePaymentSettings } from "@/lib/payment-settings";
 import { stockWasDecremented } from "@/lib/order-rules";
 import { normalizeCounterSaleChannel } from "@/lib/sales-channel";
+import { normalizeCounterSaleDelivery } from "@/lib/counter-sale-delivery";
 
 export class CounterSaleError extends Error {}
 
@@ -32,6 +33,7 @@ type CreateCounterSaleInput = {
   customerPhone?: string;
   notes?: string;
   salesChannel?: string;
+  deliveryType?: string;
   createdById: string;
   idempotencyKey: string;
   sourceOrderId?: string;
@@ -383,7 +385,7 @@ async function createCounterSaleInner(input: CreateCounterSaleInput) {
             discount,
             deliveryFee: 0,
             total,
-            deliveryType: "RETIRADA",
+            deliveryType: normalizeCounterSaleDelivery(input.deliveryType),
             payment: primaryPayment,
             channel: "LOJA_FISICA",
             createdById: input.createdById,

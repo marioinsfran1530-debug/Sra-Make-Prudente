@@ -22,6 +22,7 @@ type Body = {
   customerPhone?: string;
   notes?: string;
   salesChannel?: string;
+  deliveryType?: string;
 };
 
 function sourceOrderFromRequest(request: NextRequest, body: Body) {
@@ -76,6 +77,7 @@ export async function POST(request: NextRequest) {
       customerPhone: typeof body.customerPhone === "string" ? body.customerPhone : "",
       notes: typeof body.notes === "string" ? body.notes : "",
       salesChannel: typeof body.salesChannel === "string" ? body.salesChannel : undefined,
+      deliveryType: typeof body.deliveryType === "string" ? body.deliveryType : undefined,
       createdById: session.id,
     });
 

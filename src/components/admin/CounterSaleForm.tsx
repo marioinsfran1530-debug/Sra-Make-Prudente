@@ -14,6 +14,7 @@ import {
   normalizeCounterSaleChannel,
   type CounterSaleChannel,
 } from "@/lib/sales-channel";
+import { COUNTER_SALE_DELIVERY_OPTIONS, type CounterSaleDelivery } from "@/lib/counter-sale-delivery";
 
 type Variant = {
   id: string;
@@ -207,7 +208,9 @@ export function CounterSaleForm({
   const [discount, setDiscount] = useState("0");
   const [miscDescription, setMiscDescription] = useState("");
   const [miscAmount, setMiscAmount] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("PIX");
+  // Sem forma de pagamento nem retirada/entrega pré-marcadas: a escolha é sempre da operadora do caixa.
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | "">("");
+  const [deliveryType, setDeliveryType] = useState<CounterSaleDelivery | "">("");
   const [selectedProviderId, setSelectedProviderId] = useState(() => providers[0]?.id ?? "");
   const [installments, setInstallments] = useState(1);
   const [cashReceived, setCashReceived] = useState("");
@@ -555,6 +558,14 @@ export function CounterSaleForm({
       setError("Escolha de onde veio esta venda (WhatsApp, Instagram, Presencial…) antes de finalizar.");
       return;
     }
+    if (!initialSale && !deliveryType) {
+      setError("Escolha se a venda é retirada ou entrega antes de finalizar.");
+      return;
+    }
+    if (!paymentMethod) {
+      setError("Escolha a forma de pagamento (Pix, Dinheiro, Débito, Crédito ou Link) antes de finalizar.");
+      return;
+    }
     if (miscValue > 99999.99) {
       setError("O valor de diversos é muito alto.");
       return;
@@ -607,6 +618,7 @@ export function CounterSaleForm({
           customerPhone,
           notes,
           salesChannel,
+          deliveryType: deliveryType || undefined,
         }),
       });
       const data = await response.json();
@@ -616,7 +628,8 @@ export function CounterSaleForm({
       setDiscount("0");
       setMiscDescription("");
       setMiscAmount("");
-      setPaymentMethod("PIX");
+      setPaymentMethod("");
+      setDeliveryType("");
       setInstallments(1);
       setCashReceived("");
       setCustomerName("");
@@ -736,7 +749,9 @@ export function CounterSaleForm({
         </div>
 
         <div className="mt-3">
-          <p className="text-[10px] font-bold uppercase text-cinza">Pagamento</p>
+          <p className="text-[10px] font-bold uppercase text-cinza">
+            Pagamento {!paymentMethod && <span className="text-red-600">(escolha uma)</span>}
+          </p>
           <div className="mt-2 grid grid-cols-2 gap-2">
             {(["PIX", "DINHEIRO", "DEBITO", "CREDITO", "LINK"] as PaymentMethod[]).map((method) => (
               <button
@@ -805,6 +820,38 @@ export function CounterSaleForm({
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {!initialSale && (
+          <div
+            className={`mt-3 rounded-xl border p-3 ${
+              !deliveryType && error ? "border-red-300 bg-red-50/40" : "border-rosa/10"
+            }`}
+          >
+            <p className="text-xs font-bold text-texto">
+              Retirada ou entrega? {!deliveryType && <span className="text-red-600">(escolha uma)</span>}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {COUNTER_SALE_DELIVERY_OPTIONS.map((item) => {
+                const active = item.value === deliveryType;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => setDeliveryType(item.value)}
+                    aria-pressed={active}
+                    className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${
+                      active
+                        ? "border-rosa-profundo bg-rosa-profundo text-white"
+                        : "border-rosa/15 bg-white text-cinza"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 

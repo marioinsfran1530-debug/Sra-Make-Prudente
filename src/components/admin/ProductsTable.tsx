@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Grid2X2, ImageIcon, List } from "lucide-react";
 import { money } from "@/lib/money";
-import { computeStockStatus, STOCK_LABEL } from "@/lib/stock";
+import { computeStockStatus, matchesActiveStockFilter, STOCK_LABEL } from "@/lib/stock";
 import { AdminNotice, ConfirmDialog } from "@/components/admin/AdminUx";
 import {
   DEFAULT_PRODUCT_LIST_STATE,
@@ -91,7 +91,8 @@ export function ProductsTable({
         !status ||
         (status === "active" && product.active) ||
         (status === "inactive" && !product.active) ||
-        status === stockStatus;
+        status === stockStatus ||
+        matchesActiveStockFilter(status, product, product.stockQty);
       const matchesTag =
         !tag ||
         (tag === "featured" && product.featured) ||
@@ -271,6 +272,8 @@ export function ProductsTable({
             <option value="DISPONIVEL">Disponível</option>
             <option value="ULTIMAS">Últimas unidades</option>
             <option value="INDISPONIVEL">Sem estoque</option>
+            <option value="ATIVO_INDISPONIVEL">Ativos sem estoque</option>
+            <option value="ATIVO_ULTIMAS">Ativos com últimas unidades</option>
           </select>
 
           <select

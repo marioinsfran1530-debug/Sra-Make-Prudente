@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/admin-auth";
-import { computeStockStatus } from "@/lib/stock";
+import { computeStockStatus, effectiveStockQty } from "@/lib/stock";
 import { salesChannelLabel } from "@/lib/sales-channel";
 import { money } from "@/lib/money";
+import { dayContext, formatClock, formatRangeDates, shortCustomerName } from "@/lib/dashboard-context";
 import {
   buildActionItems,
+  catalogConversionPct,
   comparisonRange,
+  MIN_SAMPLE_VISITORS,
   isTechnicalOrigin,
   rankByDemand,
   trafficBySource,
@@ -155,8 +158,7 @@ function ordersHref(status: string, period: Period, custom: boolean) {
 }
 
 function analysisProductsHref(period: Period, custom: boolean) {
-  if (custom || period === "today" || period === "7d") return "/admin/analise/produtos";
-  return `/admin/analise/produtos?period=${period}`;
+  return `/admin/analise/produtos?period=${custom ? "7d" : period}`;
 }
 
 function comparisonOf(
@@ -204,8 +206,7 @@ export default async function AdminDashboardPage({
     productsWithCost,
     recoverableCheckouts,
     reactivationCustomers,
-    lowStock,
-    outOfStockProducts,
+    activeStockRows,
     allPendingCount,
     recentOrders,
     finalizedOrders,
@@ -226,10 +227,15 @@ export default async function AdminDashboardPage({
         followUps: { none: { status: "PENDENTE" } },
       },
     }),
-    prisma.product.count({ where: { active: true, stockQty: { gt: 0, lte: 5 } } }),
+    // Mesma regra da lista de produtos: soma das variantes ativas, senão o estoque do produto.
     prisma.product.findMany({
-      where: { active: true, stockQty: { lte: 0 } },
-      select: { id: true, name: true, stockQty: true },
+      where: { active: true },
+      select: {
+        id: true,
+        name: true,
+        stockQty: true,
+        variants: { where: { active: true }, select: { stockQty: true, active: true } },
+      },
     }),
     prisma.order.count({ where: { status: { in: [...PENDING_STATUSES] } } }),
     prisma.order.findMany({
@@ -398,8 +404,16 @@ export default async function AdminDashboardPage({
       if (event.event === "page_view") visitors.add(event.sessionId);
       if (event.event === "order_created") orderSessions.add(event.sessionId);
     }
-    previousConversion = visitors.size > 0 ? (orderSessions.size / visitors.size) * 100 : 0;
+    previousConversion = visitors.size >= MIN_SAMPLE_VISITORS ? Math.min(100, (orderSessions.size / visitors.size) * 100) : null;
   }
+
+  const activeStock = activeStockRows.map((product) => ({
+    id: product.id,
+    name: product.name,
+    stockQty: effectiveStockQty(product),
+  }));
+  const lowStock = activeStock.filter((product) => computeStockStatus(product.stockQty) === "ULTIMAS").length;
+  const outOfStockProducts = activeStock.filter((product) => computeStockStatus(product.stockQty) === "INDISPONIVEL");
 
   const rawTopProducts = Array.from(productMap.values())
     .sort((a, b) => b.units - a.units || b.revenue - a.revenue)
@@ -409,10 +423,10 @@ export default async function AdminDashboardPage({
   const currentTopStock = topProductIds.length
     ? await prisma.product.findMany({
         where: { id: { in: topProductIds } },
-        select: { id: true, stockQty: true },
+        select: { id: true, stockQty: true, variants: { where: { active: true }, select: { stockQty: true, active: true } } },
       })
     : [];
-  const stockMap = new Map(currentTopStock.map((product) => [product.id, product.stockQty]));
+  const stockMap = new Map(currentTopStock.map((product) => [product.id, effectiveStockQty(product)]));
 
   const topProducts = rawTopProducts.map((item) => ({
     ...item,
@@ -451,7 +465,7 @@ export default async function AdminDashboardPage({
     checkouts: funnelSessions.checkouts.size,
     orders: funnelSessions.orders.size,
   };
-  const catalogConversion = funnel.visitors > 0 ? (funnel.orders / funnel.visitors) * 100 : 0;
+  const catalogConversion = catalogConversionPct(funnel);
 
   const traffic = trafficBySource(cleanEvents);
 
@@ -465,14 +479,14 @@ export default async function AdminDashboardPage({
   const viewedNoSaleProducts = viewedNoSale.length
     ? await prisma.product.findMany({
         where: { id: { in: viewedNoSale.map((item) => item.productId) } },
-        select: { id: true, name: true, stockQty: true },
+        select: { id: true, name: true, stockQty: true, variants: { where: { active: true }, select: { stockQty: true, active: true } } },
       })
     : [];
   const viewedNoSaleById = new Map(viewedNoSaleProducts.map((product) => [product.id, product]));
   const opportunities = viewedNoSale.flatMap((item) => {
     const product = viewedNoSaleById.get(item.productId);
     return product
-      ? [{ id: product.id, name: product.name, viewers: item.viewers, stockQty: product.stockQty }]
+      ? [{ id: product.id, name: product.name, viewers: item.viewers, stockQty: effectiveStockQty(product) }]
       : [];
   });
 
@@ -484,6 +498,7 @@ export default async function AdminDashboardPage({
     outOfStockWithViews,
     funnel,
     costCoverage,
+    period: isCustom ? "custom" : period,
   });
 
   const customLabel = isCustom
@@ -491,6 +506,16 @@ export default async function AdminDashboardPage({
     : null;
   const compLabel = comparison?.label ?? null;
   const periodWord = isCustom ? "período" : period === "today" ? "hoje" : "período";
+  const updatedAt = currentTime();
+  const periodName = isCustom ? "Personalizado" : (PERIODS.find((item) => item.value === period)?.label ?? "");
+  const periodDates = range ? formatRangeDates(range) : "desde o início";
+  const previousDay = comparison && period === "today" && !isCustom ? dayContext(comparison.range.gte) : null;
+  const comparisonDescription = comparison
+    ? period === "today" && !isCustom && previousDay
+      ? `ontem, ${previousDay.text}, até ${formatClock(comparison.range.lt)}`
+      : `${formatRangeDates(comparison.range)} (${comparison.label})`
+    : null;
+  const salesRankingSmall = finalizedCount < MIN_SAMPLE_VISITORS;
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -514,6 +539,10 @@ export default async function AdminDashboardPage({
       </div>
 
       <ActionsPanel items={actionItems} />
+      <p className="-mt-2 mb-4 text-[11px] text-cinza">
+        Pedidos pendentes, estoque, checkouts que não concluíram e reativação mostram a situação de agora (fila atual),
+        fora do período escolhido abaixo.
+      </p>
 
       <div className="mb-4">
         <p className="mb-2 text-[11px] font-bold text-texto">Período</p>
@@ -582,6 +611,25 @@ export default async function AdminDashboardPage({
         </details>
       </div>
 
+      <div className="mb-4 rounded-xl border border-rosa/10 bg-white px-4 py-3 text-[11px] leading-5 text-cinza" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.04)" }}>
+        <p>
+          <b className="text-texto">{periodName}</b> · {periodDates}
+          {comparisonDescription ? (
+            <>
+              {" "}· comparado com <b className="text-texto">{comparisonDescription}</b>
+            </>
+          ) : (
+            " · sem comparação neste período"
+          )}
+        </p>
+        {previousDay?.unusual && (
+          <p className="mt-1 font-bold text-amber-700">
+            Atenção: ontem foi feriado ou dia de loja possivelmente fechada; a comparação de hoje com ontem pode não ser justa.
+          </p>
+        )}
+        <p className="mt-1">Atualizado às {formatClock(updatedAt)} (horário de São Paulo)</p>
+      </div>
+
       <section aria-labelledby="dash-kpis" className="mb-5">
         <h2 id="dash-kpis" className="sr-only">
           Números do período
@@ -605,9 +653,13 @@ export default async function AdminDashboardPage({
           />
           <KpiCard
             label="Conversão do catálogo"
-            value={pctText(catalogConversion)}
-            sub={`${funnel.orders} ${funnel.orders === 1 ? "pedido" : "pedidos"} em ${funnel.visitors.toLocaleString("pt-BR")} ${funnel.visitors === 1 ? "visitante" : "visitantes"}`}
-            comparison={comparisonOf(compLabel, catalogConversion, previousConversion, pctText, "sem conversão")}
+            value={catalogConversion === null ? "—" : pctText(catalogConversion)}
+            sub={`${funnel.orders} ${funnel.orders === 1 ? "pedido" : "pedidos"} em ${funnel.visitors.toLocaleString("pt-BR")} ${funnel.visitors === 1 ? "visitante" : "visitantes"}${catalogConversion === null ? " · amostra pequena (menos de 10 visitantes): sem percentual" : ""}`}
+            comparison={
+              catalogConversion === null || previousConversion === null
+                ? null
+                : comparisonOf(compLabel, catalogConversion, previousConversion, pctText, "sem conversão")
+            }
           />
           <KpiCard
             label="Ticket médio"
@@ -640,16 +692,17 @@ export default async function AdminDashboardPage({
       </section>
 
       <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <FunnelPanel funnel={funnel} conversion={catalogConversion} finalizedSales={finalizedCount} />
+        <FunnelPanel funnel={funnel} finalizedSales={finalizedCount} />
         <TrafficPanel rows={traffic} />
       </div>
 
       <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <OpportunitiesPanel items={opportunities} />
+        <OpportunitiesPanel items={opportunities} visitors={funnel.visitors} />
         <StockPanel
           active={activeProducts}
           low={lowStock}
           out={outOfStockProducts.length}
+          visitors={funnel.visitors}
           outList={outOfStockRanked.slice(0, OUT_OF_STOCK_LIST_SIZE).map((item) => ({
             id: item.id,
             name: item.name,
@@ -673,12 +726,17 @@ export default async function AdminDashboardPage({
             <p className="p-5 text-sm text-cinza">Ainda não há vendas finalizadas neste período.</p>
           ) : (
             <div className="divide-y divide-rosa/10">
-              {topProducts.map((product, index) => {
+              {salesRankingSmall && (
+                <p className="bg-amber-50 px-5 py-2 text-[11px] text-amber-800">
+                  <b>Amostra pequena</b> (menos de {MIN_SAMPLE_VISITORS} vendas): itens vendidos em ordem alfabética, sem ranking.
+                </p>
+              )}
+              {(salesRankingSmall ? [...topProducts].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) : topProducts).map((product, index) => {
                 const stockStatus = product.stockQty === null ? null : computeStockStatus(product.stockQty);
                 return (
                   <div key={product.productId} className="flex items-center gap-3 px-5 py-3">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rosa/10 text-xs font-extrabold text-rosa-profundo">
-                      {index + 1}
+                      {salesRankingSmall ? "•" : index + 1}
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-xs font-bold text-texto">{product.name}</p>
@@ -707,15 +765,15 @@ export default async function AdminDashboardPage({
 
         <div className="grid content-start gap-4">
           <section className="rounded-2xl bg-white p-5" style={{ boxShadow: "0 2px 12px rgba(35,20,42,0.06)" }}>
-            <h2 className="mb-3 text-sm font-bold text-texto">Marcas que mais venderam</h2>
+            <h2 className="mb-3 text-sm font-bold text-texto">{salesRankingSmall ? "Marcas vendidas" : "Marcas que mais venderam"}</h2>
             {topBrands.length === 0 ? (
               <p className="text-xs text-cinza">Sem vendas no período.</p>
             ) : (
               <div className="grid gap-2">
-                {topBrands.map((item, index) => (
+                {(salesRankingSmall ? [...topBrands].sort((a, b) => a.brand.localeCompare(b.brand, "pt-BR")) : topBrands).map((item, index) => (
                   <div key={item.brand} className="flex items-center justify-between gap-3">
                     <p className="min-w-0 truncate text-xs text-texto">
-                      <span className="mr-2 font-bold text-cinza">{index + 1}.</span>
+                      <span className="mr-2 font-bold text-cinza">{salesRankingSmall ? "•" : `${index + 1}.`}</span>
                       {item.brand}
                     </p>
                     <p className="shrink-0 text-xs font-bold text-texto">{item.units} un.</p>
@@ -767,7 +825,7 @@ export default async function AdminDashboardPage({
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <p className="truncate text-sm font-bold text-texto">#{order.number} — {order.customerName}</p>
+                  <p className="truncate text-sm font-bold text-texto">#{order.number} — {shortCustomerName(order.customerName)}</p>
                   <StatusBadge status={order.status} />
                 </div>
                 <p className="mt-1 text-[10px] text-cinza">

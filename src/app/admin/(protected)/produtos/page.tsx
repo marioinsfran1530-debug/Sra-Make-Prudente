@@ -1,3 +1,4 @@
+import { effectiveStockQty } from "@/lib/stock";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { PRODUCT_LIST_COOKIE, resolveProductListState } from "@/lib/product-list-state";
@@ -21,7 +22,7 @@ export default async function AdminProdutosPage({
       },
       variants: {
         where: { active: true },
-        select: { stockQty: true },
+        select: { stockQty: true, active: true },
       },
     },
     orderBy: { createdAt: "desc" },
@@ -35,9 +36,7 @@ export default async function AdminProdutosPage({
     imageUrl: product.images[0]?.url ?? null,
     price: Number(product.price),
     promoPrice: product.promoPrice ? Number(product.promoPrice) : null,
-    stockQty: product.variants.length
-      ? product.variants.reduce((total, variant) => total + variant.stockQty, 0)
-      : product.stockQty,
+    stockQty: effectiveStockQty(product),
     active: product.active,
     featured: product.featured,
     isNew: product.isNew,

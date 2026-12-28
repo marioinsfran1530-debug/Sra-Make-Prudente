@@ -6,6 +6,10 @@ const {
   comparisonRange,
   funnelRates,
   hasCartLeak,
+  isSmallSample,
+  visibleFunnelRates,
+  catalogConversionPct,
+  analysisHref,
   buildActionItems,
   isTechnicalOrigin,
   sourceLabel,
@@ -145,7 +149,7 @@ test("ações vêm em ordem de gravidade e com singular/plural corretos", () => 
     "reativacao",
     "custos",
   ]);
-  assert.equal(items[1].title, "Recuperar 11 checkouts que não concluíram");
+  assert.equal(items[1].title, "Recuperar 11 checkouts que não concluíram (fila atual)");
   assert.equal(items[1].badge, "Receita");
   assert.equal(items[4].title, "Reativar 7 clientes há 60+ dias sem comprar");
   assert.equal(items[0].title, "1 pedido pendente");
@@ -165,7 +169,7 @@ test("um checkout e um cliente usam o singular", () => {
     funnel: emptyFunnel,
     costCoverage: 100,
   });
-  assert.equal(items[0].title, "Recuperar 1 checkout que não concluiu");
+  assert.equal(items[0].title, "Recuperar 1 checkout que não concluiu (fila atual)");
   assert.equal(items[1].title, "Reativar 1 cliente há 60+ dias sem comprar");
 });
 
@@ -261,4 +265,33 @@ test("ranking por demanda ordena por visitantes e depois por nome", () => {
   const ranked = rankByDemand(items, new Map([["a", 3], ["c", 3]]));
   assert.deepEqual(ranked.map((i) => i.id), ["c", "a", "b"]);
   assert.equal(ranked[2].viewers, 0);
+});
+
+test("amostra com menos de 10 visitantes não mostra percentuais", () => {
+  assert.equal(isSmallSample(9), true);
+  assert.equal(isSmallSample(10), false);
+  const small = { visitors: 9, products: 5, carts: 1, checkouts: 1, orders: 1 };
+  assert.deepEqual(visibleFunnelRates(small), { visitToProduct: null, productToCart: null, cartToCheckout: null, checkoutToOrder: null });
+  assert.equal(catalogConversionPct(small), null);
+  assert.equal(hasCartLeak({ visitors: 9, products: 40, carts: 0, checkouts: 0, orders: 0 }), false);
+});
+
+test("com 10 visitantes ou mais os percentuais voltam", () => {
+  const ok = { visitors: 10, products: 5, carts: 2, checkouts: 1, orders: 1 };
+  assert.equal(catalogConversionPct(ok), 10);
+  assert.equal(visibleFunnelRates(ok).productToCart, 40);
+});
+
+test("ação do gargalo abre a análise no período do dashboard e na seção da jornada", () => {
+  assert.equal(analysisHref("today", "jornada"), "/admin/analise?period=today#jornada");
+  assert.equal(analysisHref("30d", "jornada"), "/admin/analise?period=30d#jornada");
+  assert.equal(analysisHref("custom", "jornada"), "/admin/analise?period=7d#jornada");
+  assert.equal(analysisHref(undefined), "/admin/analise?period=7d");
+  const items = buildActionItems({
+    pendingOrders: 0, recoverableCheckouts: 3, reactivationCustomers: 2, outOfStockActive: 0, outOfStockWithViews: 0,
+    funnel: { visitors: 145, products: 126, carts: 1, checkouts: 1, orders: 1 }, costCoverage: null, period: "30d",
+  });
+  assert.equal(items.find((i) => i.id === "funil-carrinho").href, "/admin/analise?period=30d#jornada");
+  assert.equal(items.find((i) => i.id === "reativacao").href, "/admin/crm/oportunidades#reativacao");
+  assert.equal(items.find((i) => i.id === "checkouts-recuperaveis").href, "/admin/crm/oportunidades#checkouts");
 });

@@ -120,6 +120,7 @@ function NavGroups({
               return (
                 <li key={`${item.href}-${item.label}`}>
                   <Link
+                    prefetch={false}
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     onClick={onNavigate}
@@ -145,6 +146,7 @@ function NavGroups({
 function CatalogLink({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Link
+      prefetch={false}
       href="/?preview=admin"
       target="_blank"
       rel="noopener noreferrer"
@@ -230,6 +232,7 @@ export function AdminNav({ isAdmin, email, roleLabel, pendingOrders }: Props) {
         <p className="font-serif text-base font-bold text-texto">Sra Make — Painel</p>
         <div className="flex items-center gap-2">
           <Link
+            prefetch={false}
             href="/admin/vendas/nova"
             className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-rosa-profundo px-3 text-xs font-bold text-white"
           >

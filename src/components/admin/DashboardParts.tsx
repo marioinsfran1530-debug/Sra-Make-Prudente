@@ -11,7 +11,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import type { ActionItem, FunnelCounts, SourceRow } from "@/lib/dashboard-insights";
-import { funnelRates } from "@/lib/dashboard-insights";
+import { catalogConversionPct, isSmallSample, SMALL_SAMPLE_NOTE, visibleFunnelRates } from "@/lib/dashboard-insights";
 
 const CARD_SHADOW = { boxShadow: "0 2px 12px rgba(35,20,42,0.06)" } as const;
 
@@ -42,7 +42,7 @@ export function SectionTitle({
         {hint && <p className="mt-0.5 text-[11px] text-cinza">{hint}</p>}
       </div>
       {href && hrefLabel && (
-        <Link href={href} className="shrink-0 text-[11px] font-bold text-rosa-profundo">
+        <Link prefetch={false} href={href} className="shrink-0 text-[11px] font-bold text-rosa-profundo">
           {hrefLabel} →
         </Link>
       )}
@@ -201,17 +201,25 @@ function FunnelRow({ label, value, max, thin }: { label: string; value: number; 
   );
 }
 
+function SmallSampleNote() {
+  return (
+    <p className="mb-3 rounded-xl border border-amber-100 bg-amber-50 p-3 text-[11px] leading-5 text-amber-800">
+      <b>Amostra pequena.</b> {SMALL_SAMPLE_NOTE}
+    </p>
+  );
+}
+
 export function FunnelPanel({
   funnel,
-  conversion,
   finalizedSales,
 }: {
   funnel: FunnelCounts;
-  conversion: number;
   finalizedSales: number;
 }) {
-  const rates = funnelRates(funnel);
-  const leak = rates.productToCart !== null && rates.productToCart < 5 && funnel.products >= 30;
+  const rates = visibleFunnelRates(funnel);
+  const conversion = catalogConversionPct(funnel);
+  const small = isSmallSample(funnel.visitors);
+  const leak = !small && rates.productToCart !== null && rates.productToCart < 5 && funnel.products >= 30;
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5" style={CARD_SHADOW}>
       <SectionTitle
@@ -221,6 +229,7 @@ export function FunnelPanel({
         href="/admin/analise"
         hrefLabel="Ver análise"
       />
+      {small && <SmallSampleNote />}
 
       <FunnelRow label="Visitantes" value={funnel.visitors} max={funnel.visitors} />
       <RateLine text="avançaram para um produto" rate={rates.visitToProduct} />
@@ -228,17 +237,21 @@ export function FunnelPanel({
       <RateLine text="foram ao carrinho" rate={rates.productToCart} bad={leak} />
       <FunnelRow label="Carrinho" value={funnel.carts} max={funnel.visitors} thin />
       <RateLine text="seguiram ao checkout" rate={rates.cartToCheckout} />
-      <FunnelRow label="Checkout" value={funnel.checkouts} max={funnel.visitors} thin />
+      <FunnelRow label="Iniciou checkout" value={funnel.checkouts} max={funnel.visitors} thin />
       <RateLine text="fecharam o pedido" rate={rates.checkoutToOrder} />
       <FunnelRow label="Pedidos" value={funnel.orders} max={funnel.visitors} thin />
 
       <div className="mt-4 flex items-center justify-between rounded-xl bg-rosa/5 px-4 py-3">
         <div>
           <p className="text-[10px] font-bold uppercase tracking-wide text-cinza">Conversão do catálogo</p>
-          <p className="mt-1 text-xl font-extrabold text-rosa-profundo">{pctText(conversion)}</p>
+          <p className="mt-1 text-xl font-extrabold text-rosa-profundo">
+            {conversion === null ? "—" : pctText(conversion)}
+          </p>
         </div>
         <p className="max-w-[11rem] text-right text-[10px] leading-4 text-cinza">
-          pedidos ÷ visitantes únicos do período
+          {conversion === null
+            ? `${funnel.orders} ${funnel.orders === 1 ? "pedido" : "pedidos"} em ${funnel.visitors} ${funnel.visitors === 1 ? "visitante" : "visitantes"}`
+            : "pedidos ÷ visitantes únicos do período"}
         </p>
       </div>
 
@@ -264,7 +277,12 @@ export function FunnelPanel({
 }
 
 export function TrafficPanel({ rows }: { rows: SourceRow[] }) {
-  const top = rows.slice(0, 6);
+  const totalVisitors = rows.reduce((sum, row) => sum + row.visitors, 0);
+  const small = isSmallSample(totalVisitors);
+  // Com amostra pequena a ordem por visitantes não significa nada: lista em ordem alfabética.
+  const top = small
+    ? [...rows].sort((a, b) => a.label.localeCompare(b.label, "pt-BR")).slice(0, 6)
+    : rows.slice(0, 6);
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5" style={CARD_SHADOW}>
       <SectionTitle
@@ -272,6 +290,7 @@ export function TrafficPanel({ rows }: { rows: SourceRow[] }) {
         title="Origem do tráfego"
         hint="De onde vieram os visitantes do período e quanto cada origem converteu."
       />
+      {small && <SmallSampleNote />}
       {top.length === 0 ? (
         <p className="text-xs text-cinza">Sem visitas registradas neste período.</p>
       ) : (
@@ -289,7 +308,9 @@ export function TrafficPanel({ rows }: { rows: SourceRow[] }) {
                   {row.orders} {row.orders === 1 ? "pedido" : "pedidos"}
                 </p>
                 <p className="text-[10px] text-cinza">
-                  {row.conversion === null ? "—" : `${pctText(row.conversion)} de conversão`}
+                  {small || isSmallSample(row.visitors) || row.conversion === null
+                    ? "sem % (amostra pequena)"
+                    : `${pctText(row.conversion)} de conversão`}
                 </p>
               </div>
             </div>
@@ -302,7 +323,9 @@ export function TrafficPanel({ rows }: { rows: SourceRow[] }) {
 
 export type ViewedNoSale = { id: string; name: string; viewers: number; stockQty: number | null };
 
-export function OpportunitiesPanel({ items }: { items: ViewedNoSale[] }) {
+export function OpportunitiesPanel({ items, visitors }: { items: ViewedNoSale[]; visitors: number }) {
+  const small = isSmallSample(visitors);
+  const shown = small ? [...items].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) : items;
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5" style={CARD_SHADOW}>
       <SectionTitle
@@ -312,13 +335,14 @@ export function OpportunitiesPanel({ items }: { items: ViewedNoSale[] }) {
         href="/admin/analise/oportunidades"
         hrefLabel="Ver mais"
       />
+      {small && <SmallSampleNote />}
       {items.length === 0 ? (
         <p className="text-xs text-cinza">
           Nenhum produto com visita e sem venda neste período (ou ainda não há visitas a produtos).
         </p>
       ) : (
         <div className="divide-y divide-rosa/10">
-          {items.map((item) => (
+          {shown.map((item) => (
             <Link
               key={item.id}
               href={`/admin/produtos/${item.id}`}
@@ -367,7 +391,7 @@ function StockNumber({
     danger: "bg-red-50 text-red-700",
   };
   return (
-    <Link href={href} className={`rounded-xl p-3 transition hover:-translate-y-0.5 ${tones[tone]}`}>
+    <Link prefetch={false} href={href} className={`rounded-xl p-3 transition hover:-translate-y-0.5 ${tones[tone]}`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-lg font-extrabold">{value.toLocaleString("pt-BR")}</p>
         {icon}
@@ -383,19 +407,23 @@ export function StockPanel({
   low,
   out,
   outList,
+  visitors,
 }: {
   active: number;
   low: number;
   out: number;
   outList: OutOfStockRow[];
+  visitors: number;
 }) {
+  const small = isSmallSample(visitors);
+  const orderedOut = small ? [...outList].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) : outList;
   const lowShare = active > 0 ? (low / active) * 100 : 0;
   return (
     <section className="rounded-2xl bg-white p-4 sm:p-5" style={CARD_SHADOW}>
       <SectionTitle
         eyebrow="Operação"
         title="Estoque que afeta venda"
-        hint="Só produtos ativos. Sem estoque ordenado por demanda: quem recebe visita e não pode vender vem primeiro."
+        hint="Agora, fora do período selecionado. Só produtos ativos; estoque = soma das variantes ativas (ou o estoque do produto, se não houver variantes)."
       />
       <div className="grid grid-cols-3 gap-2">
         <StockNumber
@@ -405,7 +433,7 @@ export function StockPanel({
           icon={<Package size={17} />}
         />
         <StockNumber
-          href="/admin/produtos?status=ULTIMAS"
+          href="/admin/produtos?status=ATIVO_ULTIMAS"
           value={low}
           label="Últimas"
           hint="1 a 5 unidades"
@@ -413,7 +441,7 @@ export function StockPanel({
           tone={low > 0 ? "warning" : "normal"}
         />
         <StockNumber
-          href="/admin/produtos?status=INDISPONIVEL"
+          href="/admin/produtos?status=ATIVO_INDISPONIVEL"
           value={out}
           label="Sem estoque"
           icon={<ShoppingBag size={17} />}
@@ -431,10 +459,10 @@ export function StockPanel({
       {outList.length > 0 && (
         <div className="mt-4">
           <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-cinza">
-            Sem estoque, por visitas no período
+            {small ? "Sem estoque (ordem alfabética: amostra pequena de visitas)" : "Sem estoque, por visitas no período"}
           </p>
           <div className="divide-y divide-rosa/10">
-            {outList.map((item) => (
+            {orderedOut.map((item) => (
               <Link
                 key={item.id}
                 href={`/admin/produtos/${item.id}`}
@@ -443,15 +471,15 @@ export function StockPanel({
                 <p className="min-w-0 truncate text-xs font-bold text-texto">{item.name}</p>
                 <p className="shrink-0 text-[11px] text-cinza">
                   {item.viewers > 0
-                    ? `${item.viewers} ${item.viewers === 1 ? "visitante" : "visitantes"}`
-                    : "sem visitas"}
+                    ? `${item.viewers} ${item.viewers === 1 ? "visitante" : "visitantes"} no período`
+                    : "sem visitas no período"}
                 </p>
               </Link>
             ))}
           </div>
           {out > outList.length && (
             <Link
-              href="/admin/produtos?status=INDISPONIVEL"
+              href="/admin/produtos?status=ATIVO_INDISPONIVEL"
               className="mt-2 inline-block text-[11px] font-bold text-rosa-profundo"
             >
               Ver os {out} →
@@ -482,7 +510,39 @@ const GLOSSARY: { term: string; text: string }[] = [
   },
   {
     term: "Estoque do dashboard",
-    text: "Conta só produtos ativos. “Últimas unidades” é de 1 a 5 unidades; “Sem estoque” é zero ou menos.",
+    text: "Conta só produtos ativos, pela soma do estoque das variantes ativas (ou o estoque do produto, se não houver variantes) — a mesma regra da lista de produtos. “Últimas unidades” é de 1 a 5 unidades; “Sem estoque” é zero ou menos.",
+  },
+  {
+    term: "Checkout (funil) × Checkouts que não concluíram",
+    text: "No funil, “Iniciou checkout” são visitantes do período que tocaram em registrar pedido. Em “Checkouts que não concluíram” (dashboard e CRM) é a fila atual de contatos salvos que ainda não viraram pedido, sem limite de data: não muda com o período.",
+  },
+  {
+    term: "Agora / fila atual",
+    text: "Estoque, checkouts que não concluíram e clientes para reativação mostram a situação de agora. Não mudam quando você troca o período.",
+  },
+  {
+    term: "Custo estimado",
+    text: "Quando o produto não tem custo real cadastrado, qualquer custo mostrado é uma estimativa e não entra no lucro conhecido. Cadastre o custo em Custos e margem para o lucro ficar completo.",
+  },
+  {
+    term: "Venda manual",
+    text: "Venda lançada em Nova venda (balcão, WhatsApp, Instagram, presencial). Entra em vendas e faturamento, mas não no funil do catálogo.",
+  },
+  {
+    term: "Data-base",
+    text: "Venda finalizada conta na data em que foi finalizada; pedido pendente conta na data em que foi criado; cancelado, na data do cancelamento. Por isso um pedido criado em um dia pode vender em outro.",
+  },
+  {
+    term: "Cancelados",
+    text: "Pedidos cancelados no período (pela data do cancelamento). Não entram em vendas, ticket médio, lucro nem margem.",
+  },
+  {
+    term: "Denominador da margem",
+    text: "A margem conhecida divide o lucro pela receita só dos itens com custo cadastrado, não pela receita total. Por isso ela aparece junto da cobertura de custos.",
+  },
+  {
+    term: "Amostra pequena",
+    text: "Com menos de 10 visitantes no período, percentuais de conversão e rankings por visita não são mostrados: só as contagens.",
   },
   {
     term: "Comparação",

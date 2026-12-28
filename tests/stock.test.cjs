@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const {
   computeStockStatus,
   productStockStatus,
+  effectiveStockQty,
+  matchesActiveStockFilter,
   STOCK_LABEL,
 } = require("../.tmp-tests/stock.js");
 
@@ -72,4 +74,25 @@ test("rótulos públicos permanecem coerentes com os status", () => {
   assert.equal(STOCK_LABEL.DISPONIVEL, "Disponível");
   assert.equal(STOCK_LABEL.ULTIMAS, "Últimas unidades");
   assert.equal(STOCK_LABEL.INDISPONIVEL, "Indisponível");
+});
+
+test("effectiveStockQty soma variantes ativas e ignora o estoque do produto-pai", () => {
+  assert.equal(effectiveStockQty({ stockQty: 0, variants: [{ stockQty: 4, active: true }, { stockQty: 3, active: true }] }), 7);
+  assert.equal(effectiveStockQty({ stockQty: 9, variants: [{ stockQty: 4, active: true }, { stockQty: 3, active: false }] }), 4);
+});
+
+test("effectiveStockQty usa o estoque do produto sem variantes ativas", () => {
+  assert.equal(effectiveStockQty({ stockQty: 6 }), 6);
+  assert.equal(effectiveStockQty({ stockQty: 6, variants: [] }), 6);
+  assert.equal(effectiveStockQty({ stockQty: 6, variants: [{ stockQty: 2, active: false }] }), 6);
+});
+
+test("matchesActiveStockFilter só aceita produtos ativos", () => {
+  assert.equal(matchesActiveStockFilter("ATIVO_INDISPONIVEL", { active: true }, 0), true);
+  assert.equal(matchesActiveStockFilter("ATIVO_INDISPONIVEL", { active: false }, 0), false);
+  assert.equal(matchesActiveStockFilter("ATIVO_ULTIMAS", { active: true }, 1), true);
+  assert.equal(matchesActiveStockFilter("ATIVO_ULTIMAS", { active: true }, 5), true);
+  assert.equal(matchesActiveStockFilter("ATIVO_ULTIMAS", { active: true }, 6), false);
+  assert.equal(matchesActiveStockFilter("ATIVO_ULTIMAS", { active: true }, 0), false);
+  assert.equal(matchesActiveStockFilter("x", { active: true }, 0), false);
 });

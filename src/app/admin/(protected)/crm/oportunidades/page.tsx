@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { whatsappUrl } from "@/lib/crm";
+import { CHECKOUT_LABEL, CHECKOUT_WINDOW_NOTE } from "@/lib/dashboard-insights";
 import { markCheckoutContactedAction } from "@/app/admin/(protected)/crm/actions";
 import { crmTodayBounds, formatCrmDateTime } from "@/lib/crm-time";
 
@@ -122,14 +123,14 @@ export default async function OportunidadesPage() {
 
       <section className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-6">
         <Metric label="Ações sugeridas" value={String(totalActions)} />
-        <Metric label="Checkout com erro" value={String(checkoutFailures.length)} attention={checkoutFailures.length > 0} />
+        <Metric label="Checkouts não concluídos" value={String(checkoutFailures.length)} attention={checkoutFailures.length > 0} />
         <Metric label="Follow-ups" value={String(followUps.length)} />
         <Metric label="Atrasados" value={String(overdue)} attention={overdue > 0} />
         <Metric label="Aguard. pagamento" value={String(awaitingPayment.length)} attention={awaitingPayment.length > 0} />
         <Metric label="Reativação" value={String(reactivation.length)} />
       </section>
 
-      <OpportunitySection title="1. Checkouts que não concluíram" subtitle="Clientes que tocaram em Registrar pedido, mas a venda ainda não foi criada. Nome, WhatsApp e carrinho ficam salvos para recuperação." empty="Nenhum checkout pendente de recuperação.">
+      <OpportunitySection id="checkouts" title={`1. ${CHECKOUT_LABEL}`} subtitle={`Clientes que tocaram em Registrar pedido, mas a venda ainda não foi criada. Nome, WhatsApp e carrinho ficam salvos para recuperação. ${CHECKOUT_WINDOW_NOTE}`} empty="Nenhum checkout pendente de recuperação.">
         {checkoutFailures.map((lead) => {
           const interaction = lead.interactions[0];
           const items = checkoutItemsSummary(interaction?.metadata);
@@ -173,7 +174,7 @@ export default async function OportunidadesPage() {
         ))}
       </OpportunitySection>
 
-      <OpportunitySection title="5. Clientes para reativação" subtitle="Compraram, mas estão há pelo menos 60 dias sem nova compra e não têm retorno pendente." empty="Nenhuma reativação prioritária agora.">
+      <OpportunitySection id="reativacao" title="5. Clientes para reativação" subtitle="Compraram, mas estão há pelo menos 60 dias sem nova compra e não têm retorno pendente. Fila atual, fora do período do dashboard." empty="Nenhuma reativação prioritária agora.">
         {reactivation.map((customer) => {
           const last = customer.orders[0];
           const favorite = last?.items[0]?.name || "sua última compra";
@@ -190,11 +191,11 @@ function Metric({ label, value, attention = false }: { label: string; value: str
   return <div className={`rounded-2xl border p-3 shadow-sm sm:p-4 ${attention ? "border-amber-200 bg-amber-50" : "border-rosa/15 bg-white"}`}><p className="text-[8px] font-bold uppercase tracking-wide text-cinza sm:text-[9px]">{label}</p><p className="mt-1 text-lg font-extrabold text-texto">{value}</p></div>;
 }
 
-function OpportunitySection({ title, subtitle, empty, children }: { title: string; subtitle: string; empty: string; children: React.ReactNode }) {
+function OpportunitySection({ id, title, subtitle, empty, children }: { id?: string; title: string; subtitle: string; empty: string; children: React.ReactNode }) {
   const rows = Array.isArray(children) ? children : [children];
   const hasRows = rows.some(Boolean);
   return (
-    <section className="overflow-hidden rounded-2xl border border-rosa/15 bg-white shadow-sm">
+    <section id={id} className="scroll-mt-4 overflow-hidden rounded-2xl border border-rosa/15 bg-white shadow-sm">
       <div className="border-b border-rosa/10 px-4 py-3"><h2 className="text-sm font-extrabold text-texto">{title}</h2><p className="mt-1 text-[10px] leading-relaxed text-cinza">{subtitle}</p></div>
       {hasRows ? <div className="divide-y divide-rosa/10">{children}</div> : <p className="px-4 py-8 text-center text-xs text-cinza">{empty}</p>}
     </section>

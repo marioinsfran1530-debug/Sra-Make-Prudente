@@ -424,7 +424,7 @@ export default async function AnalisePage({ searchParams }: { searchParams?: Pro
         <p className="mt-1 text-xs leading-5 text-cinza">{insight.detail}</p>
       </section>
 
-      <section className="mb-5 rounded-2xl bg-white p-4 shadow-sm">
+      <section id="jornada" className="mb-5 scroll-mt-4 rounded-2xl bg-white p-4 shadow-sm">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
             <h2 className="font-bold text-texto">Jornada do cliente</h2>

@@ -33,3 +33,10 @@ test("link com ?status vence o que estava guardado, mas mantém a visualização
   assert.equal(resolved.perPage, 50);
   assert.deepEqual(resolveProductListState(stored, undefined), parseProductListState(stored));
 });
+
+test("filtros de estoque só de ativos (vindos do dashboard) são aceitos", () => {
+  for (const status of ["ATIVO_INDISPONIVEL", "ATIVO_ULTIMAS"]) {
+    assert.equal(parseProductListState(JSON.stringify({ status })).status, status);
+    assert.equal(resolveProductListState(undefined, status).status, status);
+  }
+});

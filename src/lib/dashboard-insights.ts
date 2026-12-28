@@ -83,8 +83,30 @@ export const FUNNEL_MIN_PRODUCT_VIEWERS = 30;
 export const FUNNEL_LOW_CART_RATE = 5;
 
 export function hasCartLeak(f: FunnelCounts): boolean {
-  const r = funnelRates(f).productToCart;
+  const r = visibleFunnelRates(f).productToCart;
   return f.products >= FUNNEL_MIN_PRODUCT_VIEWERS && r !== null && r < FUNNEL_LOW_CART_RATE;
+}
+
+// Abaixo disto, percentuais e rankings de visitantes são ruído: mostra-se só a contagem.
+export const MIN_SAMPLE_VISITORS = 10;
+
+export function isSmallSample(visitors: number): boolean {
+  return visitors < MIN_SAMPLE_VISITORS;
+}
+
+export const SMALL_SAMPLE_NOTE = `Amostra pequena (menos de ${MIN_SAMPLE_VISITORS} visitantes): só contagens, sem percentuais nem ranking.`;
+
+export function visibleFunnelRates(f: FunnelCounts): FunnelRates {
+  if (isSmallSample(f.visitors)) {
+    return { visitToProduct: null, productToCart: null, cartToCheckout: null, checkoutToOrder: null };
+  }
+  return funnelRates(f);
+}
+
+// Conversão do catálogo (pedidos ÷ visitantes); null quando a amostra é pequena ou não há visita.
+export function catalogConversionPct(f: FunnelCounts): number | null {
+  if (isSmallSample(f.visitors) || !(f.visitors > 0)) return null;
+  return Math.min(100, (f.orders / f.visitors) * 100);
 }
 
 export type ActionTone = "risk" | "warn" | "todo";
@@ -111,7 +133,18 @@ export type ActionInput = {
   funnel: FunnelCounts;
   // % da receita vendida que tem custo cadastrado; null quando não houve venda no período.
   costCoverage: number | null;
+  // Período selecionado no dashboard; a ação do gargalo abre a análise no mesmo período.
+  period?: "today" | "7d" | "30d" | "month" | "all" | "custom";
 };
+
+// A tela de Análise só conhece os períodos fixos; intervalo personalizado cai em 7 dias.
+export function analysisHref(period: ActionInput["period"], section?: string): string {
+  const value = !period || period === "custom" ? "7d" : period;
+  return `/admin/analise?period=${value}${section ? `#${section}` : ""}`;
+}
+
+export const CHECKOUT_LABEL = "Checkouts que não concluíram";
+export const CHECKOUT_WINDOW_NOTE = "Fila atual, sem limite de data (a lista mostra até 100, os mais recentes primeiro).";
 
 export const COST_COVERAGE_MIN = 80;
 
@@ -148,10 +181,10 @@ export function buildActionItems(input: ActionInput): ActionItem[] {
       id: "checkouts-recuperaveis",
       tone: "risk",
       badge: "Receita",
-      title: `Recuperar ${n} ${plural(n, "checkout que não concluiu", "checkouts que não concluíram")}`,
+      title: `Recuperar ${n} ${plural(n, "checkout que não concluiu", "checkouts que não concluíram")} (fila atual)`,
       detail:
         "Quem chegou ao checkout já decidiu comprar; nome, WhatsApp e carrinho estão salvos. Antes de chamar, confira duplicidades e contatos de teste.",
-      href: "/admin/crm/oportunidades",
+      href: "/admin/crm/oportunidades#checkouts",
       cta: "Abrir lista",
     });
   }
@@ -168,22 +201,22 @@ export function buildActionItems(input: ActionInput): ActionItem[] {
         views > 0
           ? `${views} ${plural(views, "deles recebeu visita", "deles receberam visita")} no período: visita que não pode virar compra. Reponha ou tire do ar.`
           : "Nenhum deles teve visita no período. Dá para tirar do ar sem perder venda ou repor os que a cliente procura.",
-      href: "/admin/produtos?status=INDISPONIVEL",
+      href: "/admin/produtos?status=ATIVO_INDISPONIVEL",
       cta: "Ver produtos",
     });
   }
 
   if (hasCartLeak(input.funnel)) {
     const f = input.funnel;
-    const r = funnelRates(f).productToCart ?? 0;
+    const r = visibleFunnelRates(f).productToCart ?? 0;
     items.push({
       id: "funil-carrinho",
       tone: "warn",
       badge: "Gargalo",
       title: `Só ${f.carts} de ${f.products} ${plural(f.products, "visitante que viu", "visitantes que viram")} produto chegou ao carrinho`,
       detail: `${fmtPct(r)}% passaram de produto para carrinho. Hipóteses: preço, foto, estoque e clareza de retirada/entrega na página do produto.`,
-      href: "/admin/analise",
-      cta: "Ver análise",
+      href: analysisHref(input.period, "jornada"),
+      cta: input.period === "custom" ? "Ver análise (7 dias)" : "Ver análise",
     });
   }
 
@@ -195,7 +228,7 @@ export function buildActionItems(input: ActionInput): ActionItem[] {
       badge: "CRM",
       title: `Reativar ${n} ${plural(n, "cliente", "clientes")} há 60+ dias sem comprar`,
       detail: "Lista pronta no CRM, com o que cada uma já comprou. Cliente que já comprou converte mais barato que visita nova.",
-      href: "/admin/crm/oportunidades",
+      href: "/admin/crm/oportunidades#reativacao",
       cta: "Abrir lista",
     });
   }

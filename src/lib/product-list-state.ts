@@ -6,7 +6,7 @@
 
 export const PRODUCT_LIST_COOKIE = "smp_produtos_lista";
 
-export const PRODUCT_LIST_STATUSES = ["", "active", "inactive", "DISPONIVEL", "ULTIMAS", "INDISPONIVEL"] as const;
+export const PRODUCT_LIST_STATUSES = ["", "active", "inactive", "DISPONIVEL", "ULTIMAS", "INDISPONIVEL", "ATIVO_INDISPONIVEL", "ATIVO_ULTIMAS"] as const;
 export const PRODUCT_LIST_TAGS = ["", "featured", "new", "bestSeller", "offer"] as const;
 export const PRODUCT_LIST_PER_PAGE = [10, 30, 50] as const;
 
