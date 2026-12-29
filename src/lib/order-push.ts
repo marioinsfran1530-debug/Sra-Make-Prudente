@@ -1,5 +1,5 @@
 import { getMessaging } from "firebase-admin/messaging";
-import { firebaseAdminApp } from "@/lib/firebase-admin";
+import { getFirebaseAdminApp } from "@/lib/firebase-admin";
 import { prisma } from "@/lib/prisma";
 
 type OrderPushData = {
@@ -60,7 +60,7 @@ export async function notifyNewOrderToAdmins(order: NewOrderPushData) {
       return;
     }
 
-    const messaging = getMessaging(firebaseAdminApp);
+    const messaging = getMessaging(getFirebaseAdminApp());
 
     const formattedTotal = order.total.toLocaleString("pt-BR", {
       style: "currency",
@@ -156,7 +156,7 @@ export async function notifyOrderStatus(order: OrderPushData) {
       return;
     }
 
-    const messaging = getMessaging(firebaseAdminApp);
+    const messaging = getMessaging(getFirebaseAdminApp());
 
     const results = await Promise.allSettled(
       subscriptions.map((subscription) =>

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getMessaging } from "firebase-admin/messaging";
-import { firebaseAdminApp } from "@/lib/firebase-admin";
+import { getFirebaseAdminApp } from "@/lib/firebase-admin";
 import { requireAdmin } from "@/lib/admin-auth";
 
 export async function POST(request: Request) {
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const messageId = await getMessaging(firebaseAdminApp).send({
+    const messageId = await getMessaging(getFirebaseAdminApp()).send({
       token,
       notification: {
         title: "Sra Make Prudente",
